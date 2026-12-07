@@ -74,6 +74,7 @@ export interface BallisticTrajectoryPoint {
   distance_m: number;
   altitude_m: number;
   velocity_mps: number;
+  t_s: number;
 }
 
 export interface LiveFireTelemetryPoint {
@@ -158,8 +159,12 @@ export interface BallisticSimulationRecord {
   equipment_asset_id: string;
   run_by: string;
   muzzle_velocity_mps: number;
+  projectile_mass_g: number;
+  launch_angle_deg: number;
   chamber_pressure_mpa: number;
   effective_range_m: number;
+  apex_height_m: number;
+  muzzle_energy_j: number;
   drag_coefficient: number;
   structural_stress_factor: number;
   passed_threshold: boolean;
@@ -294,8 +299,20 @@ export interface IedsDatabaseSchema {
 }
 
 // ----------------------------------------------------------------------------
-// Service View Models / DTOs (Returned exclusively by ieds-service.ts)
+// Service Result & Input / View DTOs (Returned exclusively by ieds-service.ts)
 // ----------------------------------------------------------------------------
+
+export type ServiceErrorCode =
+  | "FORBIDDEN"
+  | "STAGE_GATE_VIOLATION"
+  | "INSUFFICIENT_STOCK"
+  | "EQUIPMENT_UNAVAILABLE"
+  | "VALIDATION_ERROR"
+  | "NOT_FOUND";
+
+export type ServiceResult<T> =
+  | { ok: true; data: T; audit_id: string }
+  | { ok: false; code: ServiceErrorCode; error: string };
 
 export type SafeUserProfile = Omit<UserRecord, "pin_hash">;
 
@@ -371,4 +388,120 @@ export interface ModuleStubSummary {
     status: string;
     tone: "emerald" | "amber" | "crimson" | "navy" | "slate";
   }>;
+}
+
+// --- Phase 2 Module DTOs (BP1, BP2, BP3) ---
+
+export interface PartnerDirectoryRow {
+  partner: PartnerRecord;
+  contract_count: number;
+  total_value_usd: number;
+}
+
+export interface ContractsModuleData {
+  contracts: ContractPipelineRow[];
+  partners: PartnerDirectoryRow[];
+}
+
+export interface RegisterPartnerInput {
+  organization_name: string;
+  cage_code: string;
+  partner_type: PartnerType;
+  ddtc_registration_code: string | null;
+  contact_officer: string;
+  contact_email: string;
+  country_code: string;
+}
+
+export interface SubmitBidInput {
+  contract_number: string;
+  title: string;
+  partner_id: string;
+  contract_value_usd: number;
+  quantity_units: number;
+  classification: SecurityClassification;
+  itar_controlled: boolean;
+  target_delivery_date: string;
+}
+
+export interface EngineeringModuleData {
+  eligible_contracts: ContractPipelineRow[];
+  blueprints: BlueprintRecord[];
+  simulations: BallisticSimulationRecord[];
+  cad_assets: EquipmentAssetRecord[];
+}
+
+export interface RegisterBlueprintInput {
+  contract_id: string;
+  blueprint_code: string;
+  title: string;
+  revision: string;
+  cad_format: "STEP_AP242" | "IGES" | "SOLIDWORKS_ASM";
+  caliber_mm: number;
+  mass_grams: number;
+  material_spec: string;
+  file_url: string | null;
+  file_hash_payload?: string;
+}
+
+export interface SaveSimulationInput {
+  blueprint_id: string;
+  equipment_asset_id?: string;
+  muzzle_velocity_mps: number;
+  projectile_mass_g: number;
+  launch_angle_deg: number;
+  drag_coefficient: number;
+}
+
+export interface BatchBomAllocationView {
+  usage: BatchBomUsageRecord;
+  item_name: string;
+  sku: string;
+  unit_of_measure: string;
+}
+
+export interface ProductionBatchView {
+  batch: ProductionBatchRecord;
+  contract_number: string;
+  contract_title: string;
+  contract_stage: ContractStage;
+  blueprint_code: string;
+  equipment_code: string;
+  equipment_name: string;
+  operator_name: string;
+  bom_allocations: BatchBomAllocationView[];
+}
+
+export interface ManufacturingContractSummary {
+  contract: ContractRecord;
+  partner: PartnerRecord;
+  verified_blueprints: BlueprintRecord[];
+  completed_batches_count: number;
+  in_progress_batches_count: number;
+  queued_batches_count: number;
+  can_mark_fabricated: boolean;
+}
+
+export interface ManufacturingModuleData {
+  batches: ProductionBatchView[];
+  design_verified_contracts: ManufacturingContractSummary[];
+  inventory: InventoryItemRecord[];
+  equipment: EquipmentAssetRecord[];
+}
+
+export interface LaunchBatchInput {
+  contract_id: string;
+  blueprint_id: string;
+  equipment_asset_id: string;
+  target_quantity: number;
+  bom_allocations: Array<{
+    inventory_item_id: string;
+    quantity_allocated: number;
+  }>;
+}
+
+export interface RestockMaterialInput {
+  inventory_item_id: string;
+  add_quantity: number;
+  lot_number?: string;
 }

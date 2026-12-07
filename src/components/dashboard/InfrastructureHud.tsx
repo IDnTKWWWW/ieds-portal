@@ -49,6 +49,11 @@ export function InfrastructureHud({
     () => false
   );
 
+  const onlineCount = nodes.filter((n) => n.status === "ONLINE").length;
+  const warnCount = nodes.filter(
+    (n) => n.status === "WARNING" || n.status === "DEGRADED"
+  ).length;
+
   const chartData = equipment.map((asset) => ({
     code: asset.asset_code,
     name: asset.asset_name,
@@ -77,12 +82,14 @@ export function InfrastructureHud({
         <div className="flex items-center gap-2 text-[10px] font-mono-tabular">
           <span className="inline-flex items-center gap-1.5 rounded border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-emerald-300 font-semibold">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            4 NODES NOMINAL
+            {onlineCount} NODES NOMINAL
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-amber-300 font-semibold">
-            <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
-            1 SCADA HIGH LOAD
-          </span>
+          {warnCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-amber-300 font-semibold">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
+              {warnCount} SCADA HIGH LOAD
+            </span>
+          )}
         </div>
       </div>
 

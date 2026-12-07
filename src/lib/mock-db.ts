@@ -1,8 +1,10 @@
 // ============================================================================
-// Infinitech Enterprise Defense Suite (IEDS) — Pre-Seeded Mock Relational DB
+// Infinitech Enterprise Defense Suite (IEDS) — Pre-Seeded Persistent Mock DB
 // ----------------------------------------------------------------------------
 // INTERNAL DATA STORE ONLY. Never import this file from src/app/* or
 // src/components/*. All UI access MUST go through src/lib/ieds-service.ts.
+// Persists mutations to window.localStorage under a versioned key in an
+// SSR-safe manner so demo state survives page reloads without hydration issues.
 // ============================================================================
 
 import type {
@@ -14,6 +16,14 @@ import { computeAuditEntryHash, GENESIS_AUDIT_HASH, sha256Hex } from "@/lib/sha2
 
 export const DEMO_CAC_PIN = "2026";
 const DEMO_PIN_HASH = sha256Hex(DEMO_CAC_PIN);
+
+const MOCK_DB_STORAGE_KEY = "ieds_mock_db_v2";
+const MOCK_DB_SCHEMA_VERSION = 2;
+
+interface PersistedDbEnvelope {
+  version: number;
+  data: IedsDatabaseSchema;
+}
 
 function buildSeededAuditChain(
   entries: Array<Omit<AuditLogRecord, "prev_hash" | "entry_hash">>
@@ -393,7 +403,7 @@ export function createSeededDatabase(): IedsDatabaseSchema {
       },
     ],
 
-    // 5. ballistic_simulations
+    // 5. ballistic_simulations (normalized structural_stress_factor <= 1.0 utilization ratio)
     ballistic_simulations: [
       {
         id: "sim-001",
@@ -401,17 +411,21 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         equipment_asset_id: "eqp-005",
         run_by: "usr-eng-002",
         muzzle_velocity_mps: 945,
+        projectile_mass_g: 450,
+        launch_angle_deg: 32,
         chamber_pressure_mpa: 412,
-        effective_range_m: 42500,
-        drag_coefficient: 0.214,
-        structural_stress_factor: 1.48,
+        effective_range_m: 12480,
+        apex_height_m: 3120,
+        muzzle_energy_j: 200931,
+        drag_coefficient: 0.21,
+        structural_stress_factor: 0.68,
         passed_threshold: true,
         telemetry_points_json: [
-          { distance_m: 0, altitude_m: 0, velocity_mps: 945 },
-          { distance_m: 10000, altitude_m: 6200, velocity_mps: 780 },
-          { distance_m: 22000, altitude_m: 11400, velocity_mps: 615 },
-          { distance_m: 34000, altitude_m: 7900, velocity_mps: 540 },
-          { distance_m: 42500, altitude_m: 0, velocity_mps: 495 },
+          { distance_m: 0, altitude_m: 0, velocity_mps: 945, t_s: 0 },
+          { distance_m: 3100, altitude_m: 1840, velocity_mps: 690, t_s: 5.4 },
+          { distance_m: 6400, altitude_m: 3120, velocity_mps: 495, t_s: 12.8 },
+          { distance_m: 9600, altitude_m: 2050, velocity_mps: 435, t_s: 21.4 },
+          { distance_m: 12480, altitude_m: 0, velocity_mps: 410, t_s: 31.2 },
         ],
         simulated_at: "2026-10-10T11:00:00Z",
       },
@@ -421,17 +435,21 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         equipment_asset_id: "eqp-005",
         run_by: "usr-eng-002",
         muzzle_velocity_mps: 890,
+        projectile_mass_g: 320,
+        launch_angle_deg: 28,
         chamber_pressure_mpa: 388,
-        effective_range_m: 38000,
-        drag_coefficient: 0.238,
-        structural_stress_factor: 1.62,
+        effective_range_m: 10240,
+        apex_height_m: 2380,
+        muzzle_energy_j: 126736,
+        drag_coefficient: 0.24,
+        structural_stress_factor: 0.62,
         passed_threshold: true,
         telemetry_points_json: [
-          { distance_m: 0, altitude_m: 0, velocity_mps: 890 },
-          { distance_m: 9500, altitude_m: 5400, velocity_mps: 725 },
-          { distance_m: 19000, altitude_m: 9800, velocity_mps: 585 },
-          { distance_m: 30000, altitude_m: 6100, velocity_mps: 510 },
-          { distance_m: 38000, altitude_m: 0, velocity_mps: 468 },
+          { distance_m: 0, altitude_m: 0, velocity_mps: 890, t_s: 0 },
+          { distance_m: 2600, altitude_m: 1410, velocity_mps: 645, t_s: 4.8 },
+          { distance_m: 5300, altitude_m: 2380, velocity_mps: 468, t_s: 11.3 },
+          { distance_m: 8100, altitude_m: 1490, velocity_mps: 412, t_s: 18.7 },
+          { distance_m: 10240, altitude_m: 0, velocity_mps: 386, t_s: 26.8 },
         ],
         simulated_at: "2026-10-23T15:30:00Z",
       },
@@ -440,18 +458,22 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         blueprint_id: "blp-003",
         equipment_asset_id: "eqp-005",
         run_by: "usr-eng-002",
-        muzzle_velocity_mps: 1740,
-        chamber_pressure_mpa: 595,
-        effective_range_m: 64000,
-        drag_coefficient: 0.162,
-        structural_stress_factor: 1.74,
+        muzzle_velocity_mps: 1620,
+        projectile_mass_g: 220,
+        launch_angle_deg: 24,
+        chamber_pressure_mpa: 582,
+        effective_range_m: 15840,
+        apex_height_m: 3490,
+        muzzle_energy_j: 288684,
+        drag_coefficient: 0.17,
+        structural_stress_factor: 0.86,
         passed_threshold: true,
         telemetry_points_json: [
-          { distance_m: 0, altitude_m: 0, velocity_mps: 1740 },
-          { distance_m: 16000, altitude_m: 9800, velocity_mps: 1580 },
-          { distance_m: 32000, altitude_m: 16500, velocity_mps: 1420 },
-          { distance_m: 48000, altitude_m: 10200, velocity_mps: 1310 },
-          { distance_m: 64000, altitude_m: 0, velocity_mps: 1190 },
+          { distance_m: 0, altitude_m: 0, velocity_mps: 1620, t_s: 0 },
+          { distance_m: 4100, altitude_m: 2040, velocity_mps: 1210, t_s: 4.2 },
+          { distance_m: 8400, altitude_m: 3490, velocity_mps: 880, t_s: 10.6 },
+          { distance_m: 12400, altitude_m: 2180, velocity_mps: 715, t_s: 18.2 },
+          { distance_m: 15840, altitude_m: 0, velocity_mps: 628, t_s: 26.4 },
         ],
         simulated_at: "2026-11-12T14:40:00Z",
       },
@@ -545,7 +567,7 @@ export function createSeededDatabase(): IedsDatabaseSchema {
       },
     ],
 
-    // 7. equipment_assets (5 exact required assets)
+    // 7. equipment_assets (CNC-5AX-01 BUSY on bat-003; CNC-5AX-02 ONLINE ready for BP3 batch launch)
     equipment_assets: [
       {
         id: "eqp-001",
@@ -565,9 +587,9 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         asset_name: "5-Axis CNC Milling & Robotics Unit #2",
         asset_type: "CNC_MILL",
         location_node: "Precision Munitions Plant — Cell 02",
-        status: "BUSY",
+        status: "ONLINE",
         firmware_version: "cnc-robotics.hex v4.2.1",
-        utilization_pct: 68,
+        utilization_pct: 15,
         last_calibration_at: "2026-11-18T06:00:00Z",
         next_maintenance_at: "2027-01-18T06:00:00Z",
       },
@@ -609,7 +631,7 @@ export function createSeededDatabase(): IedsDatabaseSchema {
       },
     ],
 
-    // 8. production_batches (2 active CNC batches + 2 completed batches)
+    // 8. production_batches (1 IN_PROGRESS on CNC-5AX-01, 1 QUEUED, 2 COMPLETED -> 2 active CNC batches KPI)
     production_batches: [
       {
         id: "bat-001",
@@ -667,12 +689,12 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         equipment_asset_id: "eqp-002",
         operator_id: "usr-mfg-003",
         target_quantity: 80,
-        completed_quantity: 38,
+        completed_quantity: 0,
         defect_count: 0,
-        status: "IN_PROGRESS",
-        scada_spindle_rpm: 12800,
-        scada_temp_c: 49.2,
-        started_at: "2026-12-03T08:00:00Z",
+        status: "QUEUED",
+        scada_spindle_rpm: null,
+        scada_temp_c: null,
+        started_at: null,
         completed_at: null,
       },
     ],
@@ -724,7 +746,7 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         batch_id: "bat-004",
         inventory_item_id: "inv-004",
         quantity_allocated: 80,
-        quantity_consumed: 38,
+        quantity_consumed: 0,
         deducted_at: "2026-12-03T08:15:00Z",
       },
     ],
@@ -1020,16 +1042,67 @@ export const INFRASTRUCTURE_HEALTH_SEED: InfrastructureNodeHealth[] = [
     archimate_ref: "TS3 // Munitions Plant",
     status: "WARNING",
     metric_label: "Bus Load",
-    metric_value: "84% / 2 CNC Active",
-    load_pct: 84,
+    metric_value: "64% / 1 CNC Active",
+    load_pct: 64,
     latency_ms: 0.7,
   },
 ];
 
-// Singleton in-memory store (lives for the runtime session; resettable for demos)
+// SSR-safe singleton + client localStorage hydration/persistence
 let dbInstance: IedsDatabaseSchema | null = null;
+let hasHydratedFromStorage = false;
+
+function isBrowser(): boolean {
+  return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
+}
+
+function loadFromLocalStorage(): IedsDatabaseSchema | null {
+  if (!isBrowser()) return null;
+  try {
+    const raw = window.localStorage.getItem(MOCK_DB_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedDbEnvelope>;
+    if (
+      parsed.version !== MOCK_DB_SCHEMA_VERSION ||
+      !parsed.data ||
+      !Array.isArray(parsed.data.users) ||
+      !Array.isArray(parsed.data.contracts) ||
+      !Array.isArray(parsed.data.audit_logs)
+    ) {
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+export function persistMockDb(): void {
+  if (!isBrowser() || !dbInstance) return;
+  try {
+    const envelope: PersistedDbEnvelope = {
+      version: MOCK_DB_SCHEMA_VERSION,
+      data: dbInstance,
+    };
+    window.localStorage.setItem(MOCK_DB_STORAGE_KEY, JSON.stringify(envelope));
+  } catch {
+    // Ignore storage quota errors cleanly in demo mode
+  }
+}
 
 export function getMockDb(): IedsDatabaseSchema {
+  if (isBrowser() && !hasHydratedFromStorage) {
+    const stored = loadFromLocalStorage();
+    if (stored) {
+      dbInstance = stored;
+    } else {
+      dbInstance = createSeededDatabase();
+      persistMockDb();
+    }
+    hasHydratedFromStorage = true;
+    return dbInstance;
+  }
+
   if (!dbInstance) {
     dbInstance = createSeededDatabase();
   }
@@ -1038,5 +1111,14 @@ export function getMockDb(): IedsDatabaseSchema {
 
 export function resetMockDb(): IedsDatabaseSchema {
   dbInstance = createSeededDatabase();
+  hasHydratedFromStorage = isBrowser();
+  if (isBrowser()) {
+    try {
+      window.localStorage.removeItem(MOCK_DB_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    persistMockDb();
+  }
   return dbInstance;
 }

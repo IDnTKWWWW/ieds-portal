@@ -12,7 +12,7 @@ import {
   authenticateWithBadge,
   getUserByBadgeId,
   listUsers,
-  resetDemoEnvironment,
+  resetDemoDatabase,
   switchDemoRole,
 } from "@/lib/ieds-service";
 
@@ -115,7 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [persistUser]);
 
   const resetDemo = useCallback(async () => {
-    await resetDemoEnvironment();
+    await resetDemoDatabase();
     const users = await listUsers();
     setDemoUsers(users);
     if (user) {
