@@ -307,6 +307,7 @@ export type ServiceErrorCode =
   | "STAGE_GATE_VIOLATION"
   | "INSUFFICIENT_STOCK"
   | "EQUIPMENT_UNAVAILABLE"
+  | "ITAR_HOLD"
   | "VALIDATION_ERROR"
   | "NOT_FOUND";
 
@@ -358,6 +359,18 @@ export interface OperationalAlert {
   action_label: string;
 }
 
+export interface AuditChainVerificationResult {
+  intact: boolean;
+  total_records: number;
+  verified_count: number;
+  first_broken_log_id: string | null;
+  first_broken_index: number | null;
+  expected_hash: string | null;
+  actual_hash: string | null;
+  reason: string | null;
+  has_active_tamper_sim: boolean;
+}
+
 export interface DashboardSnapshot {
   metrics: DashboardMetrics;
   contracts: ContractPipelineRow[];
@@ -365,6 +378,7 @@ export interface DashboardSnapshot {
   equipment: EquipmentAssetRecord[];
   alerts: OperationalAlert[];
   recent_audits: AuditLogRecord[];
+  audit_chain_status: AuditChainVerificationResult;
 }
 
 export interface AuthResult {
@@ -504,4 +518,102 @@ export interface RestockMaterialInput {
   inventory_item_id: string;
   add_quantity: number;
   lot_number?: string;
+}
+
+// --- Phase 3 Module DTOs (BP4, BP5, Official PDFs) ---
+
+export interface LiveFireTestView {
+  test: LiveFireTestRecord;
+  contract_number: string;
+  contract_title: string;
+  partner_name: string;
+  batch_code: string;
+  rig_code: string;
+  inspector_name: string;
+  inspector_badge_id: string;
+}
+
+export interface QaContractOption {
+  contract: ContractRecord;
+  partner: PartnerRecord;
+  completed_batch: ProductionBatchRecord | null;
+  passed_tests_count: number;
+  failed_tests_count: number;
+  latest_certificate_number: string | null;
+  can_certify_as9100: boolean;
+}
+
+export interface QaTestingModuleData {
+  eligible_contracts: QaContractOption[];
+  tests: LiveFireTestView[];
+  rig_asset: EquipmentAssetRecord | null;
+}
+
+export interface RunLiveFireCaptureInput {
+  contract_id: string;
+  batch_id: string;
+  rounds_fired: number;
+  inject_fault: boolean;
+  notes?: string;
+}
+
+export interface ItarClearanceItem {
+  contract: ContractRecord;
+  partner: PartnerRecord;
+  dispatch: ItarDispatchRecord | null;
+  batch_code: string | null;
+  batch_id: string | null;
+  as9100_certificate_number: string | null;
+  as9100_tested_at: string | null;
+  officer_name: string | null;
+  is_ready_for_dispatch: boolean;
+  blocking_reasons: string[];
+}
+
+export interface ItarComplianceModuleData {
+  clearance_items: ItarClearanceItem[];
+  audit_logs: AuditLogRecord[];
+  hsm_asset: EquipmentAssetRecord | null;
+  has_active_tamper_sim: boolean;
+}
+
+export interface ClearAndDispatchItarInput {
+  contract_id: string;
+  export_license_number: string;
+  transport_manifest_id: string;
+}
+
+// --- Branded Official PDF Export Payloads (BO1 / BO4 / BO5) ---
+
+export interface ContractPdfPayload {
+  contract: ContractRecord;
+  partner: PartnerRecord;
+  director_name: string;
+  director_badge_id: string;
+  blueprints: BlueprintRecord[];
+  generated_at: string;
+}
+
+export interface As9100PdfPayload {
+  test: LiveFireTestRecord;
+  contract: ContractRecord;
+  partner: PartnerRecord;
+  batch_code: string;
+  rig_code: string;
+  rig_firmware: string;
+  inspector_name: string;
+  inspector_badge_id: string;
+  generated_at: string;
+}
+
+export interface ItarManifestPdfPayload {
+  dispatch: ItarDispatchRecord;
+  contract: ContractRecord;
+  partner: PartnerRecord;
+  batch_code: string | null;
+  as9100_certificate_number: string | null;
+  officer_name: string;
+  officer_badge_id: string;
+  hsm_asset_code: string;
+  generated_at: string;
 }

@@ -3,8 +3,8 @@
 // ----------------------------------------------------------------------------
 // INTERNAL DATA STORE ONLY. Never import this file from src/app/* or
 // src/components/*. All UI access MUST go through src/lib/ieds-service.ts.
-// Persists mutations to window.localStorage under a versioned key in an
-// SSR-safe manner so demo state survives page reloads without hydration issues.
+// Persists mutations + reversible tamper backup to window.localStorage under
+// versioned key ieds_mock_db_v3 in an SSR-safe manner.
 // ============================================================================
 
 import type {
@@ -17,12 +17,18 @@ import { computeAuditEntryHash, GENESIS_AUDIT_HASH, sha256Hex } from "@/lib/sha2
 export const DEMO_CAC_PIN = "2026";
 const DEMO_PIN_HASH = sha256Hex(DEMO_CAC_PIN);
 
-const MOCK_DB_STORAGE_KEY = "ieds_mock_db_v2";
-const MOCK_DB_SCHEMA_VERSION = 2;
+const MOCK_DB_STORAGE_KEY = "ieds_mock_db_v3";
+const MOCK_DB_SCHEMA_VERSION = 3;
+
+export interface TamperSimulationBackup {
+  log_id: string;
+  original_details: string;
+}
 
 interface PersistedDbEnvelope {
   version: number;
   data: IedsDatabaseSchema;
+  tamper_backup: TamperSimulationBackup | null;
 }
 
 function buildSeededAuditChain(
@@ -135,6 +141,19 @@ export function createSeededDatabase(): IedsDatabaseSchema {
     },
     {
       id: "aud-007",
+      actor_id: "usr-mfg-003",
+      actor_badge_id: "CAC-MFG-003",
+      actor_role: "MFG_TECH",
+      action: "CONTRACT_FABRICATED",
+      entity_table: "contracts",
+      entity_id: "ctr-005",
+      severity: "INFO",
+      details: "Completed LOT-2026-312A for N00024-26-C-0312 — unlocked BP4 Live-Fire AS9100 QA.",
+      ip_source: "SCADA-172.16.4.8",
+      created_at: "2026-12-05T17:15:00Z",
+    },
+    {
+      id: "aud-008",
       actor_id: "usr-itr-005",
       actor_badge_id: "CAC-ITR-005",
       actor_role: "ITAR_OFFICER",
@@ -283,7 +302,7 @@ export function createSeededDatabase(): IedsDatabaseSchema {
       },
     ],
 
-    // 3. contracts (4 contracts parked at BID_SUBMITTED, DESIGN_VERIFIED, AS9100_CERTIFIED, ITAR_DISPATCHED)
+    // 3. contracts (5 contracts covering BID_SUBMITTED, DESIGN_VERIFIED, FABRICATED, AS9100_CERTIFIED, ITAR_DISPATCHED)
     contracts: [
       {
         id: "ctr-001",
@@ -316,6 +335,22 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         awarded_at: "2026-10-18T14:00:00Z",
         created_at: "2026-10-02T09:30:00Z",
         updated_at: "2026-12-03T11:20:00Z",
+      },
+      {
+        id: "ctr-005",
+        contract_number: "N00024-26-C-0312",
+        title: "Naval Railgun Sabot & Armature Assembly",
+        partner_id: "prt-001",
+        assigned_director_id: "usr-dir-001",
+        stage: "FABRICATED",
+        contract_value_usd: 14500000,
+        quantity_units: 300,
+        classification: "SECRET",
+        itar_controlled: true,
+        target_delivery_date: "2027-01-22",
+        awarded_at: "2026-10-24T10:10:00Z",
+        created_at: "2026-10-10T09:00:00Z",
+        updated_at: "2026-12-05T17:15:00Z",
       },
       {
         id: "ctr-003",
@@ -351,7 +386,7 @@ export function createSeededDatabase(): IedsDatabaseSchema {
       },
     ],
 
-    // 4. blueprints (includes file_url: string | null)
+    // 4. blueprints
     blueprints: [
       {
         id: "blp-001",
@@ -400,6 +435,22 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         sha256_checksum: sha256Hex("BP-CAD-HKP-R1|REV-1.8"),
         file_url: null,
         created_at: "2026-11-05T10:05:00Z",
+      },
+      {
+        id: "blp-004",
+        contract_id: "ctr-005",
+        blueprint_code: "BP-CAD-312-R2",
+        title: "Naval Railgun Discarding Sabot & Copper Armature",
+        revision: "REV-2.1",
+        cad_format: "STEP_AP242",
+        caliber_mm: 127,
+        mass_grams: 3400,
+        material_spec: "Ti-6Al-4V / OFHC Copper-Tungsten Armature",
+        authored_by: "usr-eng-002",
+        verification_status: "VERIFIED",
+        sha256_checksum: sha256Hex("BP-CAD-312-R2|REV-2.1"),
+        file_url: "/vault/cad/BP-CAD-312-R2.step",
+        created_at: "2026-11-02T09:15:00Z",
       },
     ],
 
@@ -476,6 +527,30 @@ export function createSeededDatabase(): IedsDatabaseSchema {
           { distance_m: 15840, altitude_m: 0, velocity_mps: 628, t_s: 26.4 },
         ],
         simulated_at: "2026-11-12T14:40:00Z",
+      },
+      {
+        id: "sim-004",
+        blueprint_id: "blp-004",
+        equipment_asset_id: "eqp-005",
+        run_by: "usr-eng-002",
+        muzzle_velocity_mps: 1120,
+        projectile_mass_g: 260,
+        launch_angle_deg: 26,
+        chamber_pressure_mpa: 448,
+        effective_range_m: 11920,
+        apex_height_m: 2640,
+        muzzle_energy_j: 163072,
+        drag_coefficient: 0.2,
+        structural_stress_factor: 0.71,
+        passed_threshold: true,
+        telemetry_points_json: [
+          { distance_m: 0, altitude_m: 0, velocity_mps: 1120, t_s: 0 },
+          { distance_m: 3000, altitude_m: 1510, velocity_mps: 840, t_s: 4.5 },
+          { distance_m: 6200, altitude_m: 2640, velocity_mps: 615, t_s: 11.2 },
+          { distance_m: 9300, altitude_m: 1620, velocity_mps: 510, t_s: 18.9 },
+          { distance_m: 11920, altitude_m: 0, velocity_mps: 465, t_s: 27.1 },
+        ],
+        simulated_at: "2026-11-04T12:15:00Z",
       },
     ],
 
@@ -631,7 +706,7 @@ export function createSeededDatabase(): IedsDatabaseSchema {
       },
     ],
 
-    // 8. production_batches (1 IN_PROGRESS on CNC-5AX-01, 1 QUEUED, 2 COMPLETED -> 2 active CNC batches KPI)
+    // 8. production_batches (includes completed LOT-2026-312A for FABRICATED contract N00024-26-C-0312)
     production_batches: [
       {
         id: "bat-001",
@@ -697,6 +772,22 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         started_at: null,
         completed_at: null,
       },
+      {
+        id: "bat-005",
+        batch_code: "LOT-2026-312A",
+        contract_id: "ctr-005",
+        blueprint_id: "blp-004",
+        equipment_asset_id: "eqp-002",
+        operator_id: "usr-mfg-003",
+        target_quantity: 300,
+        completed_quantity: 300,
+        defect_count: 0,
+        status: "COMPLETED",
+        scada_spindle_rpm: null,
+        scada_temp_c: null,
+        started_at: "2026-11-18T08:00:00Z",
+        completed_at: "2026-12-05T17:10:00Z",
+      },
     ],
 
     // 9. batch_bom_usage
@@ -749,9 +840,17 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         quantity_consumed: 0,
         deducted_at: "2026-12-03T08:15:00Z",
       },
+      {
+        id: "bom-007",
+        batch_id: "bat-005",
+        inventory_item_id: "inv-002",
+        quantity_allocated: 180,
+        quantity_consumed: 180,
+        deducted_at: "2026-11-18T08:15:00Z",
+      },
     ],
 
-    // 10. live_fire_tests (8 tests: 7 PASS, 1 FAIL -> 87.5% AS9100 Pass Rate; includes telemetry_series_json)
+    // 10. live_fire_tests (ctr-005 N00024-26-C-0312 intentionally starts with 0 tests for immediate BP4 QA testing!)
     live_fire_tests: [
       {
         id: "lft-001",
@@ -900,16 +999,16 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         inspector_id: "usr-qa-004",
         rounds_fired: 4,
         mean_velocity_mps: 1732.0,
-        peak_pressure_mpa: 590.2,
+        peak_pressure_mpa: 562.2,
         dispersion_moa: 0.31,
         as9100_pass: true,
         certificate_number: "AS9100-2026-1081",
         telemetry_series_json: [
           { t_ms: 0, pressure_mpa: 18, velocity_mps: 0 },
-          { t_ms: 1.2, pressure_mpa: 390, velocity_mps: 640 },
-          { t_ms: 2.5, pressure_mpa: 590.2, velocity_mps: 1280 },
-          { t_ms: 4.0, pressure_mpa: 315, velocity_mps: 1620 },
-          { t_ms: 6.5, pressure_mpa: 115, velocity_mps: 1732.0 },
+          { t_ms: 1.2, pressure_mpa: 370, velocity_mps: 640 },
+          { t_ms: 2.5, pressure_mpa: 562.2, velocity_mps: 1280 },
+          { t_ms: 4.0, pressure_mpa: 302, velocity_mps: 1620 },
+          { t_ms: 6.5, pressure_mpa: 112, velocity_mps: 1732.0 },
         ],
         notes: "First-article DARPA proof firing verified clean fin deployment.",
         tested_at: "2026-12-04T15:00:00Z",
@@ -923,23 +1022,23 @@ export function createSeededDatabase(): IedsDatabaseSchema {
         inspector_id: "usr-qa-004",
         rounds_fired: 4,
         mean_velocity_mps: 1738.6,
-        peak_pressure_mpa: 593.5,
+        peak_pressure_mpa: 568.5,
         dispersion_moa: 0.29,
         as9100_pass: true,
         certificate_number: "AS9100-2026-1082",
         telemetry_series_json: [
           { t_ms: 0, pressure_mpa: 17, velocity_mps: 0 },
-          { t_ms: 1.2, pressure_mpa: 396, velocity_mps: 648 },
-          { t_ms: 2.5, pressure_mpa: 593.5, velocity_mps: 1292 },
-          { t_ms: 4.0, pressure_mpa: 319, velocity_mps: 1630 },
-          { t_ms: 6.5, pressure_mpa: 118, velocity_mps: 1738.6 },
+          { t_ms: 1.2, pressure_mpa: 378, velocity_mps: 648 },
+          { t_ms: 2.5, pressure_mpa: 568.5, velocity_mps: 1292 },
+          { t_ms: 4.0, pressure_mpa: 309, velocity_mps: 1630 },
+          { t_ms: 6.5, pressure_mpa: 114, velocity_mps: 1738.6 },
         ],
         notes: "Second-article verification matched simulation within 0.4%.",
         tested_at: "2026-12-05T13:45:00Z",
       },
     ],
 
-    // 11. itar_dispatches (includes batch_id: string | null)
+    // 11. itar_dispatches
     itar_dispatches: [
       {
         id: "dsp-001",
@@ -1048,15 +1147,18 @@ export const INFRASTRUCTURE_HEALTH_SEED: InfrastructureNodeHealth[] = [
   },
 ];
 
-// SSR-safe singleton + client localStorage hydration/persistence
+// SSR-safe singleton + client localStorage hydration/persistence (v3)
 let dbInstance: IedsDatabaseSchema | null = null;
+let tamperBackupInstance: TamperSimulationBackup | null = null;
 let hasHydratedFromStorage = false;
 
 function isBrowser(): boolean {
-  return typeof window !== "undefined" && typeof window.localStorage !== "undefined";
+  return (
+    typeof window !== "undefined" && typeof window.localStorage !== "undefined"
+  );
 }
 
-function loadFromLocalStorage(): IedsDatabaseSchema | null {
+function loadEnvelopeFromLocalStorage(): PersistedDbEnvelope | null {
   if (!isBrowser()) return null;
   try {
     const raw = window.localStorage.getItem(MOCK_DB_STORAGE_KEY);
@@ -1071,7 +1173,11 @@ function loadFromLocalStorage(): IedsDatabaseSchema | null {
     ) {
       return null;
     }
-    return parsed.data;
+    return {
+      version: MOCK_DB_SCHEMA_VERSION,
+      data: parsed.data,
+      tamper_backup: parsed.tamper_backup ?? null,
+    };
   } catch {
     return null;
   }
@@ -1083,6 +1189,7 @@ export function persistMockDb(): void {
     const envelope: PersistedDbEnvelope = {
       version: MOCK_DB_SCHEMA_VERSION,
       data: dbInstance,
+      tamper_backup: tamperBackupInstance,
     };
     window.localStorage.setItem(MOCK_DB_STORAGE_KEY, JSON.stringify(envelope));
   } catch {
@@ -1092,11 +1199,13 @@ export function persistMockDb(): void {
 
 export function getMockDb(): IedsDatabaseSchema {
   if (isBrowser() && !hasHydratedFromStorage) {
-    const stored = loadFromLocalStorage();
-    if (stored) {
-      dbInstance = stored;
+    const envelope = loadEnvelopeFromLocalStorage();
+    if (envelope) {
+      dbInstance = envelope.data;
+      tamperBackupInstance = envelope.tamper_backup;
     } else {
       dbInstance = createSeededDatabase();
+      tamperBackupInstance = null;
       persistMockDb();
     }
     hasHydratedFromStorage = true;
@@ -1109,8 +1218,20 @@ export function getMockDb(): IedsDatabaseSchema {
   return dbInstance;
 }
 
+export function getTamperBackup(): TamperSimulationBackup | null {
+  getMockDb();
+  return tamperBackupInstance;
+}
+
+export function setTamperBackup(backup: TamperSimulationBackup | null): void {
+  getMockDb();
+  tamperBackupInstance = backup;
+  persistMockDb();
+}
+
 export function resetMockDb(): IedsDatabaseSchema {
   dbInstance = createSeededDatabase();
+  tamperBackupInstance = null;
   hasHydratedFromStorage = isBrowser();
   if (isBrowser()) {
     try {

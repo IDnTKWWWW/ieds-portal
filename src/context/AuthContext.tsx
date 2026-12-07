@@ -23,6 +23,7 @@ interface AuthContextValue {
   demoUsers: SafeUserProfile[];
   isHydrated: boolean;
   isAuthenticating: boolean;
+  dataVersion: number;
   loginWithBadge: (badgeId: string, pin: string) => Promise<AuthResult>;
   switchRole: (role: UserRole) => Promise<AuthResult>;
   logout: () => void;
@@ -36,6 +37,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [demoUsers, setDemoUsers] = useState<SafeUserProfile[]>([]);
   const [isHydrated, setIsHydrated] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [dataVersion, setDataVersion] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -122,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const refreshed = users.find((u) => u.badge_id === user.badge_id) ?? null;
       persistUser(refreshed);
     }
+    setDataVersion((v) => v + 1);
   }, [persistUser, user]);
 
   return (
@@ -131,6 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         demoUsers,
         isHydrated,
         isAuthenticating,
+        dataVersion,
         loginWithBadge,
         switchRole,
         logout,

@@ -8,7 +8,7 @@ import { ClassificationBanner } from "@/components/layout/ClassificationBanner";
 import { CommandSidebar } from "@/components/layout/CommandSidebar";
 
 export function PortalShell({ children }: { children: React.ReactNode }) {
-  const { user, isHydrated } = useAuth();
+  const { user, isHydrated, dataVersion } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
@@ -39,7 +39,9 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
       <div className="flex flex-1 min-w-0">
         <CommandSidebar />
         <main className="flex-1 min-w-0 overflow-x-hidden tactical-grid-bg">
-          <div className="mx-auto max-w-[1440px] px-6 py-6">{children}</div>
+          <div key={dataVersion} className="mx-auto max-w-[1440px] px-6 py-6">
+            {children}
+          </div>
         </main>
       </div>
     </div>

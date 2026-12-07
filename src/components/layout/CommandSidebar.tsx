@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   LogOut,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
   Wrench,
   UserCheck,
@@ -38,8 +39,11 @@ const ROUTE_ICONS: Record<PortalRoutePath, React.ComponentType<{ className?: str
 export function CommandSidebar() {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, demoUsers, switchRole, logout, isAuthenticating } = useAuth();
+  const { user, demoUsers, switchRole, logout, resetDemo, isAuthenticating } =
+    useAuth();
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
 
   if (!user) return null;
 
@@ -55,6 +59,16 @@ export function CommandSidebar() {
   function handleLogout() {
     logout();
     router.push("/login");
+  }
+
+  async function handleConfirmReset() {
+    setIsResetting(true);
+    try {
+      await resetDemo();
+      setConfirmReset(false);
+    } finally {
+      setIsResetting(false);
+    }
   }
 
   return (
@@ -208,6 +222,41 @@ export function CommandSidebar() {
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {!confirmReset ? (
+          <button
+            type="button"
+            onClick={() => setConfirmReset(true)}
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-mono-tabular font-semibold text-amber-200 hover:bg-amber-500/20 transition-colors cursor-pointer"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            RESET DEMO DATA
+          </button>
+        ) : (
+          <div className="rounded-md border border-amber-400/45 bg-[#050929] p-2 space-y-1.5">
+            <div className="text-[10px] font-mono-tabular text-amber-200 text-center">
+              Restore clean 5-contract seed?
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                disabled={isResetting}
+                onClick={handleConfirmReset}
+                className="rounded bg-amber-500 px-2 py-1 text-[10px] font-mono-tabular font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+              >
+                {isResetting ? "Resetting..." : "Confirm"}
+              </button>
+              <button
+                type="button"
+                disabled={isResetting}
+                onClick={() => setConfirmReset(false)}
+                className="rounded border border-white/20 bg-white/5 px-2 py-1 text-[10px] font-mono-tabular font-semibold text-slate-200 hover:bg-white/10 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
 

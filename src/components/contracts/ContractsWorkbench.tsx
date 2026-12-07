@@ -8,6 +8,7 @@ import {
   Award,
   Building2,
   CheckCircle2,
+  FileDown,
   FilePlus2,
   FileText,
   Lock,
@@ -18,11 +19,13 @@ import {
 import { useAuth } from "@/context/AuthContext";
 import {
   awardContract,
+  getContractPdfPayload,
   getContractsModuleData,
   registerPartner,
   submitNewBid,
   togglePartnerItarVerification,
 } from "@/lib/ieds-service";
+import { exportContractPdf } from "@/lib/pdf-export";
 import { CONTRACT_STAGE_META } from "@/lib/rbac";
 import type {
   ContractsModuleData,
@@ -146,6 +149,24 @@ export function ContractsWorkbench() {
           : `Contract ${res.data.contract_number} awarded (Audit ${res.audit_id}). Note: Partner is ITAR Unverified; BP5 dispatch remains blocked until verified.`,
       });
       await reloadData();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleDownloadContractPdf(contractId: string) {
+    setBusyId(`pdf-${contractId}`);
+    try {
+      const payload = await getContractPdfPayload(contractId);
+      if (!payload) {
+        setFeedback({ tone: "crimson", text: "Contract PDF payload not found." });
+        return;
+      }
+      const filename = await exportContractPdf(payload);
+      setFeedback({
+        tone: "emerald",
+        text: `Generated official BO1 Procurement Contract PDF: ${filename}.`,
+      });
     } finally {
       setBusyId(null);
     }
@@ -483,49 +504,78 @@ export function ContractsWorkbench() {
                       </td>
 
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        {row.contract.stage === "BID_SUBMITTED" ? (
-                          <button
-                            type="button"
-                            disabled={!canAward || busyId === row.contract.id}
-                            onClick={() =>
-                              handleAwardContract(
-                                row.contract.id,
-                                row.partner.itar_verified
-                              )
-                            }
-                            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-mono-tabular text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                          >
-                            <Award className="h-3.5 w-3.5" />
-                            {busyId === row.contract.id
-                              ? "Awarding..."
-                              : "Award Contract"}
-                          </button>
-                        ) : row.contract.stage === "CONTRACT_AWARDED" ? (
-                          <Link
-                            href="/engineering"
-                            className="inline-flex items-center gap-1 rounded-md border border-[#0B1354]/30 bg-[#0B1354]/5 px-2.5 py-1.5 font-mono-tabular text-[11px] font-semibold text-[#0B1354] hover:bg-[#0B1354]/10"
-                          >
-                            Proceed to BP2 R&amp;D
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </Link>
-                        ) : row.contract.stage === "DESIGN_VERIFIED" ? (
-                          <Link
-                            href="/manufacturing"
-                            className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-mono-tabular text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
-                          >
-                            Open BP3 Floor
-                            <ArrowUpRight className="h-3.5 w-3.5" />
-                          </Link>
-                        ) : row.contract.stage === "ITAR_DISPATCHED" ? (
-                          <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] font-semibold text-emerald-700 uppercase">
-                            <Lock className="h-3 w-3" />
-                            Sealed &amp; Dispatched
-                          </span>
-                        ) : (
-                          <span className="font-mono-tabular text-[10px] text-slate-500 uppercase">
-                            In Downstream QA/ITAR
-                          </span>
-                        )}
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {row.contract.stage !== "BID_SUBMITTED" && (
+                            <button
+                              type="button"
+                              disabled={busyId === `pdf-${row.contract.id}`}
+                              onClick={() =>
+                                handleDownloadContractPdf(row.contract.id)
+                              }
+                              title="Download Official BO1 Contract PDF"
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono-tabular text-[11px] font-semibold text-slate-700 hover:bg-slate-100 hover:text-[#0B1354] disabled:opacity-50 cursor-pointer transition-colors"
+                            >
+                              <FileDown className="h-3.5 w-3.5 text-[#0B1354]" />
+                              Contract PDF
+                            </button>
+                          )}
+
+                          {row.contract.stage === "BID_SUBMITTED" ? (
+                            <button
+                              type="button"
+                              disabled={!canAward || busyId === row.contract.id}
+                              onClick={() =>
+                                handleAwardContract(
+                                  row.contract.id,
+                                  row.partner.itar_verified
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 font-mono-tabular text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                            >
+                              <Award className="h-3.5 w-3.5" />
+                              {busyId === row.contract.id
+                                ? "Awarding..."
+                                : "Award Contract"}
+                            </button>
+                          ) : row.contract.stage === "CONTRACT_AWARDED" ? (
+                            <Link
+                              href="/engineering"
+                              className="inline-flex items-center gap-1 rounded-md border border-[#0B1354]/30 bg-[#0B1354]/5 px-2.5 py-1.5 font-mono-tabular text-[11px] font-semibold text-[#0B1354] hover:bg-[#0B1354]/10"
+                            >
+                              BP2 R&amp;D
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Link>
+                          ) : row.contract.stage === "DESIGN_VERIFIED" ? (
+                            <Link
+                              href="/manufacturing"
+                              className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 font-mono-tabular text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                            >
+                              BP3 Floor
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Link>
+                          ) : row.contract.stage === "FABRICATED" ? (
+                            <Link
+                              href="/qa-testing"
+                              className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-2.5 py-1.5 font-mono-tabular text-[11px] font-semibold text-sky-900 hover:bg-sky-100"
+                            >
+                              BP4 QA
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Link>
+                          ) : row.contract.stage === "AS9100_CERTIFIED" ? (
+                            <Link
+                              href="/itar-compliance"
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 font-mono-tabular text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+                            >
+                              BP5 ITAR
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Link>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-mono-tabular text-[10px] font-semibold text-emerald-700 uppercase pl-1">
+                              <Lock className="h-3 w-3" />
+                              Sealed
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

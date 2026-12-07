@@ -8,6 +8,8 @@
 // ============================================================================
 
 import type {
+  As9100PdfPayload,
+  AuditChainVerificationResult,
   AuditLogRecord,
   AuditSeverity,
   AuthResult,
@@ -15,6 +17,8 @@ import type {
   BatchBomAllocationView,
   BatchBomUsageRecord,
   BlueprintRecord,
+  ClearAndDispatchItarInput,
+  ContractPdfPayload,
   ContractPipelineRow,
   ContractRecord,
   ContractsModuleData,
@@ -25,9 +29,13 @@ import type {
   EquipmentAssetRecord,
   InfrastructureNodeHealth,
   InventoryItemRecord,
+  ItarClearanceItem,
+  ItarComplianceModuleData,
   ItarDispatchRecord,
+  ItarManifestPdfPayload,
   LaunchBatchInput,
   LiveFireTestRecord,
+  LiveFireTestView,
   ManufacturingContractSummary,
   ManufacturingModuleData,
   ModuleStubSummary,
@@ -37,9 +45,12 @@ import type {
   ProductionBatchRecord,
   ProductionBatchStatus,
   ProductionBatchView,
+  QaContractOption,
+  QaTestingModuleData,
   RegisterBlueprintInput,
   RegisterPartnerInput,
   RestockMaterialInput,
+  RunLiveFireCaptureInput,
   SafeUserProfile,
   SaveSimulationInput,
   ServiceResult,
@@ -50,11 +61,14 @@ import type {
 import {
   DEMO_CAC_PIN,
   getMockDb,
+  getTamperBackup,
   INFRASTRUCTURE_HEALTH_SEED,
   persistMockDb,
   resetMockDb,
+  setTamperBackup,
 } from "@/lib/mock-db";
 import { computeBallisticSimulation } from "@/lib/physics";
+import { generateLiveFireTelemetry } from "@/lib/live-fire-telemetry";
 import { computeAuditEntryHash, GENESIS_AUDIT_HASH, sha256Hex } from "@/lib/sha256";
 import type { PortalRoutePath } from "@/lib/rbac";
 
@@ -474,6 +488,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
   }
 
   const infrastructure = await getInfrastructureHealth();
+  const audit_chain_status = computeAuditChainVerificationInternal();
 
   return {
     metrics,
@@ -482,6 +497,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     equipment: cloneData(db.equipment_assets),
     alerts,
     recent_audits: cloneData([...db.audit_logs].reverse().slice(0, 5)),
+    audit_chain_status,
   };
 }
 
@@ -1654,6 +1670,736 @@ export async function logEquipmentCalibration(
   });
 
   return { ok: true, data: cloneData(asset), audit_id: audit.id };
+}
+
+// ----------------------------------------------------------------------------
+// BP4 — Live-Fire Ballistic Telemetry & AS9100 QA Certification (/qa-testing)
+// ----------------------------------------------------------------------------
+
+export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
+  const db = getMockDb();
+  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
+  const contractMap = new Map(db.contracts.map((c) => [c.id, c]));
+  const batchMap = new Map(db.production_batches.map((b) => [b.id, b]));
+  const equipmentMap = new Map(db.equipment_assets.map((e) => [e.id, e]));
+  const userMap = new Map(db.users.map((u) => [u.id, u]));
+
+  const qaEligibleStages: ContractStage[] = [
+    "FABRICATED",
+    "AS9100_CERTIFIED",
+    "ITAR_DISPATCHED",
+  ];
+
+  const eligible_contracts: QaContractOption[] = db.contracts
+    .filter((c) => qaEligibleStages.includes(c.stage))
+    .map((contract) => {
+      const partner = partnerMap.get(contract.partner_id);
+      if (!partner) {
+        throw new Error(`Missing partner ${contract.partner_id}`);
+      }
+      const completedBatch =
+        [...db.production_batches]
+          .reverse()
+          .find(
+            (b) => b.contract_id === contract.id && b.status === "COMPLETED"
+          ) ??
+        db.production_batches.find((b) => b.contract_id === contract.id) ??
+        null;
+      const contractTests = db.live_fire_tests.filter(
+        (t) => t.contract_id === contract.id
+      );
+      const passed = contractTests.filter((t) => t.as9100_pass);
+      const failed = contractTests.filter((t) => !t.as9100_pass);
+      const latestPass = passed[passed.length - 1] ?? null;
+
+      return {
+        contract: cloneData(contract),
+        partner: cloneData(partner),
+        completed_batch: completedBatch ? cloneData(completedBatch) : null,
+        passed_tests_count: passed.length,
+        failed_tests_count: failed.length,
+        latest_certificate_number: latestPass?.certificate_number ?? null,
+        can_certify_as9100:
+          contract.stage === "FABRICATED" && passed.length >= 1,
+      };
+    });
+
+  const tests: LiveFireTestView[] = [...db.live_fire_tests]
+    .reverse()
+    .map((test) => {
+      const contract = contractMap.get(test.contract_id);
+      const partner = contract ? partnerMap.get(contract.partner_id) : null;
+      const batch = batchMap.get(test.batch_id);
+      const rig = equipmentMap.get(test.rig_asset_id);
+      const inspector = userMap.get(test.inspector_id);
+      return {
+        test: cloneData(test),
+        contract_number: contract?.contract_number ?? test.contract_id,
+        contract_title: contract?.title ?? "Defense Contract",
+        partner_name: partner?.organization_name ?? "Defense Partner",
+        batch_code: batch?.batch_code ?? test.batch_id,
+        rig_code: rig?.asset_code ?? "RIG-BAL-01",
+        inspector_name: inspector?.full_name ?? "QA Inspector",
+        inspector_badge_id: inspector?.badge_id ?? "CAC-QA-004",
+      };
+    });
+
+  const rig =
+    db.equipment_assets.find((e) => e.asset_type === "BALLISTIC_RIG") ?? null;
+
+  return {
+    eligible_contracts,
+    tests,
+    rig_asset: rig ? cloneData(rig) : null,
+  };
+}
+
+export async function runLiveFireTelemetryCapture(
+  actorBadgeId: string,
+  input: RunLiveFireCaptureInput
+): Promise<ServiceResult<LiveFireTestRecord>> {
+  const auth = resolveAuthorizedActor(actorBadgeId, ["QA_INSPECTOR"]);
+  if (!auth.ok) {
+    return { ok: false, code: "FORBIDDEN", error: auth.error };
+  }
+
+  const db = getMockDb();
+  const contract = db.contracts.find((c) => c.id === input.contract_id);
+  if (!contract) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
+  if (contract.stage === "ITAR_DISPATCHED") {
+    return {
+      ok: false,
+      code: "STAGE_GATE_VIOLATION",
+      error: `Contract ${contract.contract_number} is sealed at ITAR_DISPATCHED and cannot accept new live-fire tests.`,
+    };
+  }
+  if (
+    contract.stage !== "FABRICATED" &&
+    contract.stage !== "AS9100_CERTIFIED"
+  ) {
+    return {
+      ok: false,
+      code: "STAGE_GATE_VIOLATION",
+      error: `Live-fire QA requires a FABRICATED lot (${contract.contract_number} is at ${contract.stage}).`,
+    };
+  }
+
+  const batch = db.production_batches.find(
+    (b) => b.id === input.batch_id && b.contract_id === contract.id
+  );
+  if (!batch) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Linked completed production batch not found for this contract.",
+    };
+  }
+
+  const rig = db.equipment_assets.find((e) => e.asset_type === "BALLISTIC_RIG");
+  if (!rig || rig.status === "MAINTENANCE" || rig.status === "OFFLINE") {
+    return {
+      ok: false,
+      code: "EQUIPMENT_UNAVAILABLE",
+      error: "RIG-BAL-01 firing chamber telemetry rig is offline or in maintenance.",
+    };
+  }
+
+  const rounds = Math.min(100, Math.max(1, Math.round(input.rounds_fired)));
+  const simForContract = db.ballistic_simulations.find((s) =>
+    db.blueprints.some(
+      (bp) => bp.id === s.blueprint_id && bp.contract_id === contract.id
+    )
+  );
+
+  const generated = generateLiveFireTelemetry({
+    rounds_fired: rounds,
+    inject_fault: input.inject_fault,
+    seed_offset: db.live_fire_tests.length + rounds,
+    target_velocity_mps: simForContract
+      ? Math.min(1650, Math.max(820, simForContract.muzzle_velocity_mps))
+      : 930,
+  });
+
+  const nextSeq = db.live_fire_tests.length + 1;
+  const suffix = contract.contract_number.slice(-4);
+  const certNumber = generated.as9100_pass
+    ? `AS9100-2026-${String(4000 + nextSeq * 17).slice(-4)}`
+    : null;
+
+  const defaultNotes = generated.as9100_pass
+    ? `Nominal RIG-BAL-01 live-fire series (${rounds} rounds). All AS9100D pressure, velocity, and dispersion tolerances satisfied.`
+    : `FAULT DETECTED: ${generated.failure_reasons.join("; ")}. Lot quarantined pending engineering disposition.`;
+
+  const record: LiveFireTestRecord = {
+    id: `lft-${String(nextSeq).padStart(3, "0")}`,
+    test_code: `LFT-2026-${suffix}-${String(nextSeq).padStart(2, "0")}`,
+    contract_id: contract.id,
+    batch_id: batch.id,
+    rig_asset_id: rig.id,
+    inspector_id: auth.actor.id,
+    rounds_fired: rounds,
+    mean_velocity_mps: generated.mean_velocity_mps,
+    peak_pressure_mpa: generated.peak_pressure_mpa,
+    dispersion_moa: generated.dispersion_moa,
+    as9100_pass: generated.as9100_pass,
+    certificate_number: certNumber,
+    telemetry_series_json: generated.telemetry_series_json,
+    notes: input.notes?.trim() ? input.notes.trim() : defaultNotes,
+    tested_at: new Date().toISOString(),
+  };
+
+  db.live_fire_tests.push(record);
+  rig.utilization_pct = Math.min(82, Math.max(42, 48 + (nextSeq % 4) * 8));
+
+  const audit = appendAuditRecordInternal({
+    actor: auth.actor,
+    action: generated.as9100_pass
+      ? "LIVE_FIRE_AS9100_PASS"
+      : "LIVE_FIRE_AS9100_FAIL",
+    entity_table: "live_fire_tests",
+    entity_id: record.id,
+    severity: generated.as9100_pass ? "INFO" : "CRITICAL",
+    details: generated.as9100_pass
+      ? `Captured ${record.test_code} (${rounds} rds, ${record.peak_pressure_mpa} MPa, ${record.dispersion_moa} MOA) — Issued ${certNumber}.`
+      : `Captured ${record.test_code} FAILED AS9100 (${record.peak_pressure_mpa} MPa, ${record.dispersion_moa} MOA) — Dispatch blocked.`,
+    ip_source: "RANGE-10.42.5.30",
+  });
+
+  return { ok: true, data: cloneData(record), audit_id: audit.id };
+}
+
+export async function certifyAs9100AndUnlockItar(
+  actorBadgeId: string,
+  contractId: string
+): Promise<ServiceResult<ContractRecord>> {
+  const auth = resolveAuthorizedActor(actorBadgeId, ["QA_INSPECTOR"]);
+  if (!auth.ok) {
+    return { ok: false, code: "FORBIDDEN", error: auth.error };
+  }
+
+  const db = getMockDb();
+  const contract = db.contracts.find((c) => c.id === contractId);
+  if (!contract) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
+
+  const gate = assertStageGateTransition(
+    contract,
+    "FABRICATED",
+    "AS9100_CERTIFIED"
+  );
+  if (!gate.ok) {
+    return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
+  }
+
+  const passingTests = db.live_fire_tests.filter(
+    (t) => t.contract_id === contract.id && t.as9100_pass
+  );
+  if (passingTests.length === 0) {
+    return {
+      ok: false,
+      code: "STAGE_GATE_VIOLATION",
+      error: `AS9100 certification blocked for ${contract.contract_number}: at least one passing live-fire telemetry capture is required.`,
+    };
+  }
+
+  const latestPass = passingTests[passingTests.length - 1];
+  const partner = db.partners.find((p) => p.id === contract.partner_id);
+  const now = new Date().toISOString();
+
+  contract.stage = "AS9100_CERTIFIED";
+  contract.updated_at = now;
+
+  // Provision or update linked ITAR dispatch queue record for BP5
+  const existingDispatch = db.itar_dispatches.find(
+    (d) => d.contract_id === contract.id
+  );
+  if (existingDispatch) {
+    existingDispatch.batch_id = latestPass.batch_id;
+    if (existingDispatch.clearance_status !== "DISPATCHED") {
+      existingDispatch.clearance_status = partner?.itar_verified
+        ? "PENDING_REVIEW"
+        : "HOLD_UNVERIFIED_PARTNER";
+    }
+  } else {
+    const itarOfficer =
+      db.users.find((u) => u.role === "ITAR_OFFICER") ?? auth.actor;
+    const nextNum = String(db.itar_dispatches.length + 1).padStart(3, "0");
+    db.itar_dispatches.push({
+      id: `dsp-${nextNum}`,
+      dispatch_code: `ITAR-2026-${contract.contract_number.slice(-4)}`,
+      contract_id: contract.id,
+      batch_id: latestPass.batch_id,
+      partner_id: contract.partner_id,
+      officer_id: itarOfficer.id,
+      export_license_number: null,
+      hsm_signature_hash: null,
+      clearance_status: partner?.itar_verified
+        ? "PENDING_REVIEW"
+        : "HOLD_UNVERIFIED_PARTNER",
+      transport_manifest_id: null,
+      cleared_at: null,
+      dispatched_at: null,
+    });
+  }
+
+  const audit = appendAuditRecordInternal({
+    actor: auth.actor,
+    action: "CONTRACT_AS9100_CERTIFIED",
+    entity_table: "contracts",
+    entity_id: contract.id,
+    severity: "INFO",
+    details: `Certified ${contract.contract_number} under ${latestPass.certificate_number ?? "AS9100"} — unlocked BP5 ITAR Compliance Gateway.`,
+    ip_source: "RANGE-10.42.5.30",
+  });
+
+  return { ok: true, data: cloneData(contract), audit_id: audit.id };
+}
+
+// ----------------------------------------------------------------------------
+// BP5 — ITAR Export Clearance & Cryptographic Audit Ledger (/itar-compliance)
+// ----------------------------------------------------------------------------
+
+function computeAuditChainVerificationInternal(): AuditChainVerificationResult {
+  const db = getMockDb();
+  const logs = db.audit_logs;
+  const hasActiveTamper = Boolean(getTamperBackup());
+
+  let expectedPrev = GENESIS_AUDIT_HASH;
+  for (let i = 0; i < logs.length; i++) {
+    const log = logs[i];
+    if (log.prev_hash !== expectedPrev) {
+      return {
+        intact: false,
+        total_records: logs.length,
+        verified_count: i,
+        first_broken_log_id: log.id,
+        first_broken_index: i,
+        expected_hash: expectedPrev,
+        actual_hash: log.prev_hash,
+        reason: `Broken prev_hash chain linkage at ${log.id} (index ${i}).`,
+        has_active_tamper_sim: hasActiveTamper,
+      };
+    }
+
+    const recomputed = computeAuditEntryHash({
+      prev_hash: log.prev_hash,
+      id: log.id,
+      actor_badge_id: log.actor_badge_id,
+      action: log.action,
+      entity_table: log.entity_table,
+      entity_id: log.entity_id,
+      details: log.details,
+      created_at: log.created_at,
+    });
+
+    if (recomputed !== log.entry_hash) {
+      return {
+        intact: false,
+        total_records: logs.length,
+        verified_count: i,
+        first_broken_log_id: log.id,
+        first_broken_index: i,
+        expected_hash: recomputed,
+        actual_hash: log.entry_hash,
+        reason: `SHA-256 digest mismatch on ${log.id} — log payload altered after sealing.`,
+        has_active_tamper_sim: hasActiveTamper,
+      };
+    }
+
+    expectedPrev = log.entry_hash;
+  }
+
+  return {
+    intact: true,
+    total_records: logs.length,
+    verified_count: logs.length,
+    first_broken_log_id: null,
+    first_broken_index: null,
+    expected_hash: null,
+    actual_hash: null,
+    reason: null,
+    has_active_tamper_sim: hasActiveTamper,
+  };
+}
+
+export async function verifyAuditChain(): Promise<AuditChainVerificationResult> {
+  return computeAuditChainVerificationInternal();
+}
+
+export async function getItarComplianceModuleData(): Promise<ItarComplianceModuleData> {
+  const db = getMockDb();
+  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
+  const batchMap = new Map(db.production_batches.map((b) => [b.id, b]));
+  const userMap = new Map(db.users.map((u) => [u.id, u]));
+
+  const relevantContracts = db.contracts.filter((contract) => {
+    if (
+      contract.stage === "AS9100_CERTIFIED" ||
+      contract.stage === "ITAR_DISPATCHED"
+    ) {
+      return true;
+    }
+    const partner = partnerMap.get(contract.partner_id);
+    const hasHold = db.itar_dispatches.some(
+      (d) =>
+        d.contract_id === contract.id &&
+        d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
+    );
+    return hasHold || partner?.itar_verified === false;
+  });
+
+  const clearance_items: ItarClearanceItem[] = relevantContracts.map(
+    (contract) => {
+      const partner = partnerMap.get(contract.partner_id)!;
+      const dispatch =
+        db.itar_dispatches.find((d) => d.contract_id === contract.id) ?? null;
+
+      const passingTests = db.live_fire_tests.filter(
+        (t) =>
+          t.contract_id === contract.id &&
+          t.as9100_pass &&
+          Boolean(t.certificate_number)
+      );
+      const latestPass = passingTests[passingTests.length - 1] ?? null;
+
+      const linkedBatchId =
+        dispatch?.batch_id ??
+        latestPass?.batch_id ??
+        db.production_batches.find(
+          (b) => b.contract_id === contract.id && b.status === "COMPLETED"
+        )?.id ??
+        null;
+      const linkedBatch = linkedBatchId ? batchMap.get(linkedBatchId) : null;
+      const officer = dispatch ? userMap.get(dispatch.officer_id) : null;
+
+      const blocking_reasons: string[] = [];
+      if (contract.stage !== "AS9100_CERTIFIED") {
+        if (contract.stage === "ITAR_DISPATCHED") {
+          blocking_reasons.push("Already dispatched and permanently sealed.");
+        } else {
+          blocking_reasons.push(
+            `Awaiting upstream stage gates (currently ${contract.stage}).`
+          );
+        }
+      }
+      if (!partner.itar_verified) {
+        blocking_reasons.push(
+          `ITAR HOLD: ${partner.organization_name} lacks verified DDTC standing.`
+        );
+      }
+      if (!latestPass?.certificate_number) {
+        blocking_reasons.push("Missing passing AS9100 ballistic certificate.");
+      }
+
+      const is_ready_for_dispatch =
+        contract.stage === "AS9100_CERTIFIED" &&
+        partner.itar_verified &&
+        Boolean(latestPass?.certificate_number);
+
+      return {
+        contract: cloneData(contract),
+        partner: cloneData(partner),
+        dispatch: dispatch ? cloneData(dispatch) : null,
+        batch_code: linkedBatch?.batch_code ?? null,
+        batch_id: linkedBatch?.id ?? null,
+        as9100_certificate_number: latestPass?.certificate_number ?? null,
+        as9100_tested_at: latestPass?.tested_at ?? null,
+        officer_name: officer?.full_name ?? null,
+        is_ready_for_dispatch,
+        blocking_reasons,
+      };
+    }
+  );
+
+  const hsm =
+    db.equipment_assets.find((e) => e.asset_type === "HSM_CRYPTO") ?? null;
+
+  return {
+    clearance_items,
+    audit_logs: cloneData([...db.audit_logs].reverse()),
+    hsm_asset: hsm ? cloneData(hsm) : null,
+    has_active_tamper_sim: Boolean(getTamperBackup()),
+  };
+}
+
+export async function clearAndDispatchItar(
+  actorBadgeId: string,
+  input: ClearAndDispatchItarInput
+): Promise<ServiceResult<ItarDispatchRecord>> {
+  const auth = resolveAuthorizedActor(actorBadgeId, ["ITAR_OFFICER"]);
+  if (!auth.ok) {
+    return { ok: false, code: "FORBIDDEN", error: auth.error };
+  }
+
+  const db = getMockDb();
+  const contract = db.contracts.find((c) => c.id === input.contract_id);
+  if (!contract) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
+
+  const gate = assertStageGateTransition(
+    contract,
+    "AS9100_CERTIFIED",
+    "ITAR_DISPATCHED"
+  );
+  if (!gate.ok) {
+    return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
+  }
+
+  const partner = db.partners.find((p) => p.id === contract.partner_id);
+  if (!partner) {
+    return { ok: false, code: "NOT_FOUND", error: "Partner not found." };
+  }
+
+  if (!partner.itar_verified) {
+    return {
+      ok: false,
+      code: "ITAR_HOLD",
+      error: `ITAR HOLD: ${partner.organization_name} is NOT DDTC/ITAR verified. Verify partner DDTC standing before sealing export dispatch.`,
+    };
+  }
+
+  const passingTest = [...db.live_fire_tests]
+    .reverse()
+    .find(
+      (t) =>
+        t.contract_id === contract.id &&
+        t.as9100_pass &&
+        Boolean(t.certificate_number)
+    );
+  if (!passingTest?.certificate_number) {
+    return {
+      ok: false,
+      code: "STAGE_GATE_VIOLATION",
+      error: `Dispatch blocked: no valid AS9100 certificate found on live_fire_tests for ${contract.contract_number}.`,
+    };
+  }
+
+  const license = input.export_license_number.trim().toUpperCase();
+  const manifest = input.transport_manifest_id.trim().toUpperCase();
+  if (!license || !manifest) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Both Export License Number and Transport Manifest ID are required.",
+    };
+  }
+
+  const now = new Date().toISOString();
+  let dispatch = db.itar_dispatches.find((d) => d.contract_id === contract.id);
+  const dispatchCode =
+    dispatch?.dispatch_code ??
+    `ITAR-2026-${contract.contract_number.slice(-4)}`;
+
+  const hsmSignature = sha256Hex(
+    [
+      "HSM-SEC-01",
+      dispatchCode,
+      contract.contract_number,
+      partner.cage_code,
+      license,
+      manifest,
+      passingTest.certificate_number,
+      now,
+    ].join("|")
+  );
+
+  if (dispatch) {
+    dispatch.batch_id = dispatch.batch_id ?? passingTest.batch_id;
+    dispatch.officer_id = auth.actor.id;
+    dispatch.export_license_number = license;
+    dispatch.transport_manifest_id = manifest;
+    dispatch.hsm_signature_hash = hsmSignature;
+    dispatch.clearance_status = "DISPATCHED";
+    dispatch.cleared_at = now;
+    dispatch.dispatched_at = now;
+  } else {
+    dispatch = {
+      id: `dsp-${String(db.itar_dispatches.length + 1).padStart(3, "0")}`,
+      dispatch_code: dispatchCode,
+      contract_id: contract.id,
+      batch_id: passingTest.batch_id,
+      partner_id: partner.id,
+      officer_id: auth.actor.id,
+      export_license_number: license,
+      hsm_signature_hash: hsmSignature,
+      clearance_status: "DISPATCHED",
+      transport_manifest_id: manifest,
+      cleared_at: now,
+      dispatched_at: now,
+    };
+    db.itar_dispatches.push(dispatch);
+  }
+
+  contract.stage = "ITAR_DISPATCHED";
+  contract.updated_at = now;
+
+  const hsm = db.equipment_assets.find((e) => e.asset_type === "HSM_CRYPTO");
+  if (hsm) {
+    hsm.utilization_pct = Math.min(48, hsm.utilization_pct + 7);
+  }
+
+  const audit = appendAuditRecordInternal({
+    actor: auth.actor,
+    action: "ITAR_DISPATCH_SEALED",
+    entity_table: "itar_dispatches",
+    entity_id: dispatch.id,
+    severity: "INFO",
+    details: `HSM-SEC-01 sealed ${dispatch.dispatch_code} (${license} / ${manifest}) for ${contract.contract_number} (${partner.organization_name}); contract permanently locked at ITAR_DISPATCHED.`,
+    ip_source: "VAULT-10.42.9.2",
+  });
+
+  return { ok: true, data: cloneData(dispatch), audit_id: audit.id };
+}
+
+export async function simulateAuditTamper(
+  actorBadgeId: string
+): Promise<ServiceResult<{ tampered_log_id: string }>> {
+  const auth = resolveAuthorizedActor(actorBadgeId, ["ITAR_OFFICER"]);
+  if (!auth.ok) {
+    return { ok: false, code: "FORBIDDEN", error: auth.error };
+  }
+
+  const db = getMockDb();
+  if (db.audit_logs.length === 0) {
+    return { ok: false, code: "NOT_FOUND", error: "No audit records to tamper." };
+  }
+
+  const existingBackup = getTamperBackup();
+  if (existingBackup) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: `Tamper simulation is already active on ${existingBackup.log_id}. Click "Verify Chain Integrity" or "Restore Clean Chain".`,
+    };
+  }
+
+  // Pick a recent visible log entry and alter its details WITHOUT updating SHA-256 hashes
+  const targetIndex = Math.max(0, db.audit_logs.length - 2);
+  const target = db.audit_logs[targetIndex];
+  setTamperBackup({
+    log_id: target.id,
+    original_details: target.details,
+  });
+
+  target.details = `[SIMULATED TAMPER — ALTERED OUT-OF-BAND] ${target.details}`;
+  persistMockDb();
+
+  return {
+    ok: true,
+    data: { tampered_log_id: target.id },
+    audit_id: target.id,
+  };
+}
+
+export async function restoreCleanAuditChain(
+  actorBadgeId: string
+): Promise<ServiceResult<AuditChainVerificationResult>> {
+  const auth = resolveAuthorizedActor(actorBadgeId, ["ITAR_OFFICER"]);
+  if (!auth.ok) {
+    return { ok: false, code: "FORBIDDEN", error: auth.error };
+  }
+
+  const db = getMockDb();
+  const backup = getTamperBackup();
+  if (backup) {
+    const target = db.audit_logs.find((l) => l.id === backup.log_id);
+    if (target) {
+      target.details = backup.original_details;
+    }
+    setTamperBackup(null);
+    persistMockDb();
+  }
+
+  const verified = computeAuditChainVerificationInternal();
+  return { ok: true, data: verified, audit_id: "hsm-restore" };
+}
+
+// ----------------------------------------------------------------------------
+// Branded Official PDF Export Payload Builders (BO1 / BO4 / BO5)
+// ----------------------------------------------------------------------------
+
+export async function getContractPdfPayload(
+  contractId: string
+): Promise<ContractPdfPayload | null> {
+  const db = getMockDb();
+  const contract = db.contracts.find((c) => c.id === contractId);
+  if (!contract) return null;
+  const partner = db.partners.find((p) => p.id === contract.partner_id);
+  if (!partner) return null;
+  const director = db.users.find((u) => u.id === contract.assigned_director_id);
+  const blueprints = db.blueprints.filter((b) => b.contract_id === contract.id);
+
+  return {
+    contract: cloneData(contract),
+    partner: cloneData(partner),
+    director_name: director?.full_name ?? "Defense Contracting Director",
+    director_badge_id: director?.badge_id ?? "CAC-DIR-001",
+    blueprints: cloneData(blueprints),
+    generated_at: new Date().toISOString(),
+  };
+}
+
+export async function getAs9100PdfPayload(
+  testId: string
+): Promise<As9100PdfPayload | null> {
+  const db = getMockDb();
+  const test = db.live_fire_tests.find((t) => t.id === testId);
+  if (!test) return null;
+  const contract = db.contracts.find((c) => c.id === test.contract_id);
+  if (!contract) return null;
+  const partner = db.partners.find((p) => p.id === contract.partner_id);
+  if (!partner) return null;
+  const batch = db.production_batches.find((b) => b.id === test.batch_id);
+  const rig = db.equipment_assets.find((e) => e.id === test.rig_asset_id);
+  const inspector = db.users.find((u) => u.id === test.inspector_id);
+
+  return {
+    test: cloneData(test),
+    contract: cloneData(contract),
+    partner: cloneData(partner),
+    batch_code: batch?.batch_code ?? test.batch_id,
+    rig_code: rig?.asset_code ?? "RIG-BAL-01",
+    rig_firmware: rig?.firmware_version ?? "ballistic-telemetry.bin v2.8.4",
+    inspector_name: inspector?.full_name ?? "Claire Thornton",
+    inspector_badge_id: inspector?.badge_id ?? "CAC-QA-004",
+    generated_at: new Date().toISOString(),
+  };
+}
+
+export async function getItarManifestPdfPayload(
+  contractId: string
+): Promise<ItarManifestPdfPayload | null> {
+  const db = getMockDb();
+  const contract = db.contracts.find((c) => c.id === contractId);
+  if (!contract) return null;
+  const dispatch = db.itar_dispatches.find((d) => d.contract_id === contract.id);
+  if (!dispatch) return null;
+  const partner = db.partners.find((p) => p.id === contract.partner_id);
+  if (!partner) return null;
+  const batch = dispatch.batch_id
+    ? db.production_batches.find((b) => b.id === dispatch.batch_id)
+    : null;
+  const passingTest = [...db.live_fire_tests]
+    .reverse()
+    .find((t) => t.contract_id === contract.id && t.as9100_pass);
+  const officer = db.users.find((u) => u.id === dispatch.officer_id);
+  const hsm = db.equipment_assets.find((e) => e.asset_type === "HSM_CRYPTO");
+
+  return {
+    dispatch: cloneData(dispatch),
+    contract: cloneData(contract),
+    partner: cloneData(partner),
+    batch_code: batch?.batch_code ?? null,
+    as9100_certificate_number: passingTest?.certificate_number ?? null,
+    officer_name: officer?.full_name ?? "Sarah Chen",
+    officer_badge_id: officer?.badge_id ?? "CAC-ITR-005",
+    hsm_asset_code: hsm?.asset_code ?? "HSM-SEC-01",
+    generated_at: new Date().toISOString(),
+  };
 }
 
 // ----------------------------------------------------------------------------

@@ -2,7 +2,13 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Link2, RotateCcw, ShieldCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Link2,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { getDashboardSnapshot } from "@/lib/ieds-service";
 import { ROLE_METADATA } from "@/lib/rbac";
@@ -120,10 +126,18 @@ export default function DashboardPage() {
             </h2>
           </div>
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1 text-[11px] font-mono-tabular font-semibold text-emerald-700">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              CHAIN VERIFIED
-            </span>
+            {snapshot.audit_chain_status.intact ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono-tabular font-semibold text-emerald-700">
+                <ShieldCheck className="h-3.5 w-3.5" />
+                CHAIN VERIFIED ({snapshot.audit_chain_status.total_records}/
+                {snapshot.audit_chain_status.total_records})
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-mono-tabular font-bold text-red-700 animate-pulse">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                CHAIN COMPROMISED ({snapshot.audit_chain_status.first_broken_log_id})
+              </span>
+            )}
             <Link
               href="/itar-compliance"
               className="text-[11px] font-mono-tabular font-semibold text-[#0B1354] hover:underline"
