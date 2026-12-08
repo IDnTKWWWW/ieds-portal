@@ -1,9 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertTriangle, Building2 } from "lucide-react";
+import { Building2 } from "lucide-react";
 import type { PartnerType, RegisterPartnerInput } from "@/types/ieds";
 import { TacticalModal } from "@/components/shared/TacticalModal";
+import { Button } from "@/components/ui/Button";
+import {
+  FieldError,
+  FieldLabel,
+  inputStyles,
+  selectStyles,
+} from "@/components/ui/Field";
 
 interface RegisterPartnerModalProps {
   open: boolean;
@@ -18,7 +25,8 @@ export function RegisterPartnerModal({
 }: RegisterPartnerModalProps) {
   const [orgName, setOrgName] = useState("");
   const [cageCode, setCageCode] = useState("");
-  const [partnerType, setPartnerType] = useState<PartnerType>("PRIME_CONTRACTOR");
+  const [partnerType, setPartnerType] =
+    useState<PartnerType>("PRIME_CONTRACTOR");
   const [ddtcCode, setDdtcCode] = useState("");
   const [contactOfficer, setContactOfficer] = useState("");
   const [contactEmail, setContactEmail] = useState("");
@@ -59,63 +67,55 @@ export function RegisterPartnerModal({
     <TacticalModal
       open={open}
       onClose={onClose}
-      badge="BP1 // PARTNER DIRECTORY"
-      title="Register Defense Partner"
-      subtitle="New partners start ITAR Unverified until cleared by an ITAR Compliance Officer."
+      badge="BP1 · Partner directory"
+      title="Register defense partner"
+      subtitle="New partners start ITAR unverified until cleared by an ITAR Compliance Officer"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="sm:col-span-2">
-            <label
-              htmlFor="prt-org"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Organization Name
-            </label>
+            <FieldLabel htmlFor="prt-org">Organization name</FieldLabel>
             <input
               id="prt-org"
+              name="organization_name"
               type="text"
               required
+              autoComplete="off"
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
-              placeholder="e.g., Raytheon Missiles & Defense"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              placeholder="e.g., Raytheon Missiles & Defense…"
+              className={inputStyles()}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="prt-cage"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              CAGE Code
-            </label>
+            <FieldLabel htmlFor="prt-cage">CAGE code</FieldLabel>
             <input
               id="prt-cage"
+              name="cage_code"
               type="text"
               required
               maxLength={6}
+              autoComplete="off"
+              spellCheck={false}
+              translate="no"
               value={cageCode}
               onChange={(e) => setCageCode(e.target.value)}
-              placeholder="49956"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular uppercase text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              placeholder="49956…"
+              className={inputStyles({ mono: true, className: "uppercase" })}
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label
-              htmlFor="prt-type"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Partner Category
-            </label>
+            <FieldLabel htmlFor="prt-type">Partner category</FieldLabel>
             <select
               id="prt-type"
+              name="partner_type"
               value={partnerType}
               onChange={(e) => setPartnerType(e.target.value as PartnerType)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              className={selectStyles()}
             >
               <option value="US_ARMED_FORCES">US Armed Forces</option>
               <option value="DEFENSE_AGENCY">Defense Agency</option>
@@ -125,104 +125,95 @@ export function RegisterPartnerModal({
           </div>
 
           <div>
-            <label
-              htmlFor="prt-ddtc"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              DDTC Code (Optional)
-            </label>
+            <FieldLabel htmlFor="prt-ddtc" hint="Optional">
+              DDTC code
+            </FieldLabel>
             <input
               id="prt-ddtc"
+              name="ddtc_registration_code"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
+              translate="no"
               value={ddtcCode}
               onChange={(e) => setDdtcCode(e.target.value)}
-              placeholder="M-20410-RTN"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular uppercase text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              placeholder="M-20410-RTN…"
+              className={inputStyles({ mono: true, className: "uppercase" })}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="prt-country"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Country
-            </label>
+            <FieldLabel htmlFor="prt-country">Country</FieldLabel>
             <input
               id="prt-country"
+              name="country_code"
               type="text"
               maxLength={3}
+              autoComplete="off"
+              spellCheck={false}
+              translate="no"
               value={countryCode}
               onChange={(e) => setCountryCode(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular uppercase text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              placeholder="US…"
+              className={inputStyles({ mono: true, className: "uppercase" })}
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label
-              htmlFor="prt-officer"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Contact Officer
-            </label>
+            <FieldLabel htmlFor="prt-officer">Contact officer</FieldLabel>
             <input
               id="prt-officer"
+              name="contact_officer"
               type="text"
               required
+              autoComplete="off"
               value={contactOfficer}
               onChange={(e) => setContactOfficer(e.target.value)}
-              placeholder="Col. J. Ramirez"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              placeholder="Col. J. Ramirez…"
+              className={inputStyles()}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="prt-email"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Official Email
-            </label>
+            <FieldLabel htmlFor="prt-email">Official email</FieldLabel>
             <input
               id="prt-email"
+              name="contact_email"
               type="email"
               required
+              autoComplete="off"
+              spellCheck={false}
               value={contactEmail}
               onChange={(e) => setContactEmail(e.target.value)}
-              placeholder="j.ramirez@defense-prime.us"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              placeholder="j.ramirez@defense-prime.us…"
+              className={inputStyles()}
             />
           </div>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        <FieldError message={error} />
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 font-mono-tabular font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-          >
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
+          <Button variant="secondary" size="md" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            disabled={submitting}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#0B1354] px-4 py-2 font-mono-tabular font-semibold text-white hover:bg-[#131F73] disabled:opacity-50 cursor-pointer"
+            variant="primary"
+            size="md"
+            loading={submitting}
           >
-            <Building2 className="h-3.5 w-3.5" />
-            {submitting ? "Registering..." : "Register Partner"}
-          </button>
+            {!submitting && (
+              <Building2
+                aria-hidden="true"
+                className="h-4 w-4"
+                strokeWidth={1.5}
+              />
+            )}
+            {submitting ? "Registering…" : "Register partner"}
+          </Button>
         </div>
       </form>
     </TacticalModal>

@@ -1,47 +1,55 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Lock, Radio, ShieldCheck } from "lucide-react";
+import { Lock } from "lucide-react";
+import { formatClockUtc } from "@/lib/format";
 
 export function ClassificationBanner() {
-  const [zuluTime, setZuluTime] = useState<string>("--:--:-- Z");
+  const [zuluTime, setZuluTime] = useState<string>("--:--:-- UTC");
 
   useEffect(() => {
     const updateClock = () => {
-      const now = new Date();
-      const hh = String(now.getUTCHours()).padStart(2, "0");
-      const mm = String(now.getUTCMinutes()).padStart(2, "0");
-      const ss = String(now.getUTCSeconds()).padStart(2, "0");
-      setZuluTime(`${hh}:${mm}:${ss} Z`);
+      setZuluTime(formatClockUtc(new Date()));
     };
-    updateClock();
-    const timer = window.setInterval(updateClock, 1000);
-    return () => window.clearInterval(timer);
+    const initial = window.setTimeout(updateClock, 0);
+    const interval = window.setInterval(updateClock, 1000);
+    return () => {
+      window.clearTimeout(initial);
+      window.clearInterval(interval);
+    };
   }, []);
 
   return (
-    <header className="sticky top-0 z-40 h-8 w-full bg-[#070D3B] border-b border-indigo-400/25 text-white select-none">
-      <div className="flex h-full items-center justify-between px-4 text-[11px] font-mono-tabular tracking-[0.14em]">
-        <div className="flex items-center gap-2 text-emerald-400 shrink-0 whitespace-nowrap">
-          <Lock className="h-3 w-3 shrink-0" />
-          <span className="hidden sm:inline uppercase text-slate-300 whitespace-nowrap">
-            IPsec TLS 1.3
-          </span>
+    <header className="sticky top-0 z-40 h-8 w-full bg-[var(--chrome-deep)] border-b border-[var(--chrome-hairline)] text-[var(--chrome-text-primary)] select-none">
+      <div className="flex h-full items-center justify-between gap-4 px-4 text-xs font-mono-tabular">
+        <div
+          translate="no"
+          className="flex items-center gap-2 text-[var(--chrome-text-muted)] shrink-0 whitespace-nowrap"
+        >
+          <Lock
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--chrome-text-muted)]"
+            strokeWidth={1.5}
+          />
+          <span className="hidden sm:inline">IPsec TLS 1.3</span>
         </div>
 
-        <div className="flex items-center gap-2 font-semibold text-white truncate">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-          <span className="truncate">
-            IEDS // CONTROLLED DEFENSE SIMULATION // SIPRNET-COMPATIBLE UI
-          </span>
+        <div className="min-w-0 truncate text-center font-medium text-[var(--chrome-text-primary)]">
+          IEDS · Controlled Defense Simulation · SIPRNET-Compatible UI
         </div>
 
-        <div className="flex items-center gap-3 text-slate-300 shrink-0">
-          <span className="hidden md:inline-flex items-center gap-1.5 text-emerald-400">
-            <Radio className="h-3 w-3 animate-pulse" />
-            SIPRNET LINK OK
+        <div className="flex items-center gap-3 shrink-0 whitespace-nowrap">
+          <span className="hidden md:inline-flex items-center gap-1.5 text-[var(--chrome-text-secondary)]">
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-[var(--status-pass-dark)]"
+            />
+            SIPRNET nominal
           </span>
-          <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white">
+          <span
+            translate="no"
+            className="rounded-[4px] bg-white/[0.06] border border-[var(--chrome-hairline)] px-1.5 py-0.5 text-[11px] text-[var(--chrome-text-primary)]"
+          >
             {zuluTime}
           </span>
         </div>

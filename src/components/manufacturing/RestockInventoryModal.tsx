@@ -1,9 +1,12 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertTriangle, PackagePlus } from "lucide-react";
+import { PackagePlus } from "lucide-react";
 import type { InventoryItemRecord, RestockMaterialInput } from "@/types/ieds";
+import { formatInteger } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
+import { Button } from "@/components/ui/Button";
+import { FieldError, FieldLabel, inputStyles } from "@/components/ui/Field";
 
 interface RestockInventoryModalProps {
   open: boolean;
@@ -53,81 +56,76 @@ export function RestockInventoryModal({
     <TacticalModal
       open={open}
       onClose={onClose}
-      badge={`BP3 // ORDNANCE BOM RESTOCK (${item.sku})`}
+      badge={`BP3 · BOM restock (${item.sku})`}
       title={`Restock ${item.item_name}`}
-      subtitle={`Current stock: ${item.quantity_on_hand} ${item.unit_of_measure} · Reorder floor: ${item.reorder_level} ${item.unit_of_measure}`}
+      subtitle={`Current stock ${formatInteger(item.quantity_on_hand)} ${item.unit_of_measure} · Reorder floor ${formatInteger(item.reorder_level)} ${item.unit_of_measure}`}
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label
-              htmlFor="restock-qty"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Quantity to Add ({item.unit_of_measure})
-            </label>
+            <FieldLabel htmlFor="restock-qty">
+              Quantity to add ({item.unit_of_measure})
+            </FieldLabel>
             <input
               id="restock-qty"
+              name="add_quantity"
               type="number"
+              inputMode="numeric"
               min={1}
+              step={1}
               required
+              autoComplete="off"
               value={addQuantity}
               onChange={(e) => setAddQuantity(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none"
+              className={inputStyles({ mono: true })}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="restock-lot"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Supplier Lot Number
-            </label>
+            <FieldLabel htmlFor="restock-lot">Supplier lot number</FieldLabel>
             <input
               id="restock-lot"
+              name="lot_number"
               type="text"
+              autoComplete="off"
+              spellCheck={false}
+              translate="no"
               value={lotNumber}
               onChange={(e) => setLotNumber(e.target.value)}
-              placeholder={item.lot_number}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular uppercase text-slate-900 focus:border-[#0B1354] focus:outline-none"
+              placeholder={`${item.lot_number}…`}
+              className={inputStyles({ mono: true, className: "uppercase" })}
             />
           </div>
         </div>
 
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 font-mono-tabular text-emerald-950 flex items-center justify-between">
-          <span>Projected Stock Balance:</span>
-          <strong className="text-sm">
-            {projectedBalance.toLocaleString()} {item.unit_of_measure}
-          </strong>
+        <div className="flex items-center justify-between rounded-[10px] border border-[var(--status-pass-border)] bg-[var(--status-pass-bg)] px-4 py-3 text-xs text-[var(--status-pass)]">
+          <span className="font-medium">Projected stock balance</span>
+          <span className="font-mono-tabular text-sm font-medium text-[var(--text-primary)]">
+            {formatInteger(projectedBalance)} {item.unit_of_measure}
+          </span>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        <FieldError message={error} />
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 font-mono-tabular font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-          >
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
+          <Button variant="secondary" size="md" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            disabled={submitting}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-4 py-2 font-mono-tabular font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+            variant="success"
+            size="md"
+            loading={submitting}
           >
-            <PackagePlus className="h-3.5 w-3.5" />
-            {submitting ? "Recording Receipt..." : "Confirm Restock"}
-          </button>
+            {!submitting && (
+              <PackagePlus
+                aria-hidden="true"
+                className="h-4 w-4"
+                strokeWidth={1.5}
+              />
+            )}
+            {submitting ? "Recording receipt…" : "Confirm restock"}
+          </Button>
         </div>
       </form>
     </TacticalModal>

@@ -1,24 +1,31 @@
-import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import { AuthProvider } from "@/context/AuthContext";
+import { Toaster } from "@/components/ui/ToastProvider";
 import "./globals.css";
 
-const inter = Inter({
-  variable: "--font-inter",
+const ibmPlexSans = IBM_Plex_Sans({
+  variable: "--font-ibm-plex-sans",
   subsets: ["latin"],
+  weight: ["400", "500", "600"],
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains-mono",
+const ibmPlexMono = IBM_Plex_Mono({
+  variable: "--font-ibm-plex-mono",
   subsets: ["latin"],
+  weight: ["400", "500", "600"],
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "IEDS // Infinitech Enterprise Defense Suite",
+  title: "Infinitech Enterprise Defense Suite",
   description:
     "Stage-gated defense manufacturing, ballistics R&D, ERP, and ITAR compliance portal for Infinitech: Military Division.",
+};
+
+export const viewport: Viewport = {
+  themeColor: "#07080D",
 };
 
 export default function RootLayout({
@@ -29,10 +36,13 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${jetbrainsMono.variable} h-full antialiased`}
+      className={`${ibmPlexSans.variable} ${ibmPlexMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#F1F5F9] text-slate-900">
-        <AuthProvider>{children}</AuthProvider>
+      <body className="min-h-full bg-[var(--surface-page)] text-[var(--text-primary)]">
+        <AuthProvider>
+          {children}
+          <Toaster />
+        </AuthProvider>
       </body>
     </html>
   );

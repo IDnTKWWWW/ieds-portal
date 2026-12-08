@@ -1,14 +1,22 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertTriangle, Play, Plus, Trash2 } from "lucide-react";
+import { Play, Plus, Trash2 } from "lucide-react";
 import type {
   EquipmentAssetRecord,
   InventoryItemRecord,
   LaunchBatchInput,
   ManufacturingContractSummary,
 } from "@/types/ieds";
+import { formatInteger } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
+import { Button } from "@/components/ui/Button";
+import {
+  FieldError,
+  FieldLabel,
+  inputStyles,
+  selectStyles,
+} from "@/components/ui/Field";
 
 interface LaunchBatchModalProps {
   open: boolean;
@@ -90,7 +98,9 @@ export function LaunchBatchModal({
 
   function updateBomLine(
     lineId: number,
-    patch: Partial<Pick<BomLineDraft, "inventory_item_id" | "quantity_allocated">>
+    patch: Partial<
+      Pick<BomLineDraft, "inventory_item_id" | "quantity_allocated">
+    >
   ) {
     setBomLines((prev) =>
       prev.map((l) => (l.id === lineId ? { ...l, ...patch } : l))
@@ -106,12 +116,12 @@ export function LaunchBatchModal({
     setError(null);
 
     if (!selectedContract || !effectiveBlueprintId) {
-      setError("Select a DESIGN_VERIFIED contract with a verified blueprint.");
+      setError("Select a design-verified contract with a verified blueprint.");
       return;
     }
     if (!effectiveEquipmentId) {
       setError(
-        "No ONLINE manufacturing equipment is currently available. Complete or halt an active CNC batch first."
+        "No online manufacturing equipment is currently available. Complete or halt an active CNC batch first."
       );
       return;
     }
@@ -142,29 +152,30 @@ export function LaunchBatchModal({
     <TacticalModal
       open={open}
       onClose={onClose}
-      badge="BP3 // SCADA CNC DISPATCH & ATOMIC BOM"
-      title="Launch Production Batch"
-      subtitle="Atomically deducts allocated BOM inventory (CHECK quantity_on_hand >= 0) and engages an ONLINE asset."
+      badge="BP3 · SCADA CNC dispatch"
+      title="Launch production batch"
+      subtitle="Atomically deducts allocated BOM stock and prevents negative balances while engaging an online asset"
       maxWidthClass="max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+      <form onSubmit={handleSubmit} className="space-y-4">
         {contracts.length === 0 ? (
-          <div className="rounded-md border border-amber-300 bg-amber-50 p-3.5 text-amber-950">
-            No contracts are currently at <strong>DESIGN_VERIFIED</strong>.
-            Sign off a contract in BP2 Weapons R&amp;D first.
+          <div className="rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] p-4 text-xs text-[var(--status-warn)]">
+            No contracts are currently at{" "}
+            <strong className="font-medium text-[var(--text-primary)]">
+              Design verified
+            </strong>
+            . Sign off a contract in BP2 Weapons R&amp;D first.
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label
-                  htmlFor="batch-contract"
-                  className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-                >
-                  DESIGN_VERIFIED Contract
-                </label>
+                <FieldLabel htmlFor="batch-contract">
+                  Design-verified contract
+                </FieldLabel>
                 <select
                   id="batch-contract"
+                  name="contract_id"
                   value={selectedContract?.contract.id ?? ""}
                   onChange={(e) => {
                     const nextId = e.target.value;
@@ -174,28 +185,27 @@ export function LaunchBatchModal({
                     );
                     setBlueprintId(found?.verified_blueprints[0]?.id ?? "");
                   }}
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none"
+                  className={selectStyles({ mono: true })}
                 >
                   {contracts.map((c) => (
                     <option key={c.contract.id} value={c.contract.id}>
-                      {c.contract.contract_number} — {c.partner.organization_name}
+                      {c.contract.contract_number} —{" "}
+                      {c.partner.organization_name}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label
-                  htmlFor="batch-blueprint"
-                  className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-                >
-                  Verified Blueprint
-                </label>
+                <FieldLabel htmlFor="batch-blueprint">
+                  Verified blueprint
+                </FieldLabel>
                 <select
                   id="batch-blueprint"
+                  name="blueprint_id"
                   value={effectiveBlueprintId}
                   onChange={(e) => setBlueprintId(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none"
+                  className={selectStyles({ mono: true })}
                 >
                   {(selectedContract?.verified_blueprints ?? []).map((bp) => (
                     <option key={bp.id} value={bp.id}>
@@ -206,26 +216,24 @@ export function LaunchBatchModal({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label
-                  htmlFor="batch-equipment"
-                  className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-                >
-                  Available (ONLINE) Equipment Asset
-                </label>
+                <FieldLabel htmlFor="batch-equipment">
+                  Available online asset
+                </FieldLabel>
                 <select
                   id="batch-equipment"
+                  name="equipment_asset_id"
                   value={effectiveEquipmentId}
                   onChange={(e) => setEquipmentId(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none"
+                  className={selectStyles({ mono: true })}
                 >
                   {allOnlineAssets.length === 0 ? (
-                    <option value="">No ONLINE assets available</option>
+                    <option value="">No online assets available</option>
                   ) : (
                     allOnlineAssets.map((eq) => (
                       <option key={eq.id} value={eq.id}>
-                        {eq.asset_code} — {eq.asset_name} (ONLINE)
+                        {eq.asset_code} — {eq.asset_name} (Online)
                       </option>
                     ))
                   )}
@@ -233,46 +241,48 @@ export function LaunchBatchModal({
               </div>
 
               <div>
-                <label
-                  htmlFor="batch-target-qty"
-                  className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-                >
-                  Target Quantity (Units)
-                </label>
+                <FieldLabel htmlFor="batch-target-qty">
+                  Target quantity (units)
+                </FieldLabel>
                 <input
                   id="batch-target-qty"
+                  name="target_quantity"
                   type="number"
+                  inputMode="numeric"
                   min={1}
+                  step={1}
                   required
+                  autoComplete="off"
                   value={targetQuantity}
                   onChange={(e) => setTargetQuantity(e.target.value)}
-                  className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none"
+                  className={inputStyles({ mono: true })}
                 />
               </div>
             </div>
 
-            {/* Multi-item BOM Allocation Section */}
-            <div className="rounded-md border border-slate-200 bg-slate-50 p-3.5 space-y-3">
-              <div className="flex items-center justify-between">
+            {/* Multi-Item BOM Allocation Section */}
+            <div className="rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-page)] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="font-mono-tabular font-bold uppercase text-slate-800">
-                    Ordnance BOM Material Allocations
+                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                    Ordnance BOM material allocations
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Strictly enforces non-negative stock across all selected SKUs.
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    Strictly prevents negative inventory balances across all
+                    allocated SKUs
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={addBomLine}
-                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 font-mono-tabular text-[11px] font-semibold text-[#0B1354] hover:bg-slate-100 cursor-pointer"
-                >
-                  <Plus className="h-3 w-3" />
-                  Add Material
-                </button>
+                <Button variant="secondary" size="sm" onClick={addBomLine}>
+                  <Plus
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5"
+                    strokeWidth={1.5}
+                  />
+                  Add material
+                </Button>
               </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {bomLines.map((line, idx) => {
                   const inv = inventory.find(
                     (i) => i.id === line.inventory_item_id
@@ -286,66 +296,90 @@ export function LaunchBatchModal({
                   return (
                     <div
                       key={line.id}
-                      className={`grid grid-cols-12 gap-2 items-center rounded border p-2 bg-white ${
-                        exceeds ? "border-red-300 bg-red-50/40" : "border-slate-200"
+                      className={`rounded-[10px] border p-2.5 bg-[var(--surface-card)] ${
+                        exceeds
+                          ? "border-[var(--status-fail-border)] bg-[var(--status-fail-bg)]/50"
+                          : "border-[var(--hairline)]"
                       }`}
                     >
-                      <div className="col-span-7">
-                        <select
-                          aria-label={`BOM material ${idx + 1}`}
-                          value={line.inventory_item_id}
-                          onChange={(e) =>
-                            updateBomLine(line.id, {
-                              inventory_item_id: e.target.value,
-                            })
-                          }
-                          className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-[#0B1354] focus:outline-none"
-                        >
-                          {inventory.map((item) => (
-                            <option key={item.id} value={item.id}>
-                              {item.item_name} ({item.quantity_on_hand}{" "}
-                              {item.unit_of_measure} on hand)
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="col-span-4 flex items-center gap-1.5">
-                        <input
-                          aria-label={`BOM quantity ${idx + 1}`}
-                          type="number"
-                          min={1}
-                          step={1}
-                          required
-                          value={line.quantity_allocated}
-                          onChange={(e) =>
-                            updateBomLine(line.id, {
-                              quantity_allocated: e.target.value,
-                            })
-                          }
-                          className={`w-full rounded border px-2 py-1.5 font-mono-tabular text-xs text-right ${
-                            exceeds
-                              ? "border-red-400 text-red-800 bg-red-50"
-                              : "border-slate-300 text-slate-900 bg-white"
-                          }`}
-                        />
-                        <span className="font-mono-tabular text-[10px] text-slate-500 shrink-0">
-                          {inv?.unit_of_measure ?? "qty"}
-                        </span>
-                      </div>
-
-                      <div className="col-span-1 text-right">
-                        {bomLines.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removeBomLine(line.id)}
-                            aria-label="Remove BOM line"
-                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                      <div className="grid grid-cols-12 gap-2 items-center">
+                        <div className="col-span-7">
+                          <select
+                            name={`bom_item_${idx}`}
+                            aria-label={`BOM material ${idx + 1}`}
+                            value={line.inventory_item_id}
+                            onChange={(e) =>
+                              updateBomLine(line.id, {
+                                inventory_item_id: e.target.value,
+                              })
+                            }
+                            className={selectStyles({
+                              className: "h-8 text-xs",
+                            })}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                            {inventory.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.item_name} (
+                                {formatInteger(item.quantity_on_hand)}{" "}
+                                {item.unit_of_measure} on hand)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="col-span-4 flex items-center gap-1.5">
+                          <input
+                            name={`bom_qty_${idx}`}
+                            aria-label={`BOM quantity ${idx + 1}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            step={1}
+                            required
+                            autoComplete="off"
+                            value={line.quantity_allocated}
+                            onChange={(e) =>
+                              updateBomLine(line.id, {
+                                quantity_allocated: e.target.value,
+                              })
+                            }
+                            className={inputStyles({
+                              mono: true,
+                              invalid: exceeds,
+                              className: "h-8 px-2 text-right text-xs",
+                            })}
+                          />
+                          <span className="shrink-0 font-mono-tabular text-xs text-[var(--text-muted)]">
+                            {inv?.unit_of_measure ?? "qty"}
+                          </span>
+                        </div>
+
+                        <div className="col-span-1 text-right">
+                          {bomLines.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeBomLine(line.id)}
+                              aria-label="Remove BOM line"
+                              className="ieds-press inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--status-fail-bg)] hover:text-[var(--status-fail)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                            >
+                              <Trash2
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5"
+                                strokeWidth={1.5}
+                              />
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {exceeds && inv && (
+                        <p className="mt-1.5 text-[11px] font-medium text-[var(--status-fail)]">
+                          Exceeds on-hand balance of{" "}
+                          {formatInteger(inv.quantity_on_hand)}{" "}
+                          {inv.unit_of_measure} — reduce allocation or restock
+                          first
+                        </p>
+                      )}
                     </div>
                   );
                 })}
@@ -354,37 +388,24 @@ export function LaunchBatchModal({
           </>
         )}
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-md border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs text-red-900"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-            <div>
-              <div className="font-mono-tabular font-bold uppercase text-red-700">
-                Transaction Aborted — Constraint Violation
-              </div>
-              <div className="mt-0.5">{error}</div>
-            </div>
-          </div>
-        )}
+        <FieldError message={error} />
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 font-mono-tabular font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-          >
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
+          <Button variant="secondary" size="md" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            disabled={submitting || contracts.length === 0 || allOnlineAssets.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#0B1354] px-4 py-2 font-mono-tabular font-semibold text-white hover:bg-[#131F73] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+            variant="primary"
+            size="md"
+            disabled={contracts.length === 0 || allOnlineAssets.length === 0}
+            loading={submitting}
           >
-            <Play className="h-3.5 w-3.5" />
-            {submitting ? "Dispatching SCADA Lot..." : "Launch CNC Batch"}
-          </button>
+            {!submitting && (
+              <Play aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+            )}
+            {submitting ? "Dispatching SCADA lot…" : "Launch CNC batch"}
+          </Button>
         </div>
       </form>
     </TacticalModal>

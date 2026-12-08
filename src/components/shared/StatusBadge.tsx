@@ -4,38 +4,43 @@ export type BadgeTone = "emerald" | "amber" | "crimson" | "navy" | "slate";
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   emerald:
-    "bg-emerald-50 text-emerald-800 border-emerald-200 ring-emerald-500/20",
-  amber: "bg-amber-50 text-amber-800 border-amber-200 ring-amber-500/20",
-  crimson: "bg-red-50 text-red-800 border-red-200 ring-red-500/20",
-  navy: "bg-[#0B1354]/10 text-[#0B1354] border-[#0B1354]/25 ring-[#0B1354]/15",
-  slate: "bg-slate-100 text-slate-700 border-slate-200 ring-slate-400/20",
+    "bg-[var(--status-pass-bg)] text-[var(--status-pass)] border-[var(--status-pass-border)]",
+  amber:
+    "bg-[var(--status-warn-bg)] text-[var(--status-warn)] border-[var(--status-warn-border)]",
+  crimson:
+    "bg-[var(--status-fail-bg)] text-[var(--status-fail)] border-[var(--status-fail-border)]",
+  navy: "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]",
+  slate:
+    "bg-[var(--surface-raised)] text-[var(--text-secondary)] border-[var(--hairline)]",
 };
 
 const DOT_CLASSES: Record<BadgeTone, string> = {
-  emerald: "bg-emerald-500",
-  amber: "bg-amber-500",
-  crimson: "bg-red-600",
-  navy: "bg-[#0B1354]",
-  slate: "bg-slate-400",
+  emerald: "bg-[var(--status-pass-dot)]",
+  amber: "bg-[var(--status-warn-dot)]",
+  crimson: "bg-[var(--status-fail-dot)]",
+  navy: "bg-[var(--accent)]",
+  slate: "bg-[var(--text-muted)]",
 };
 
 export function StatusBadge({
   label,
   tone = "slate",
-  pulse = false,
+  live = false,
   className = "",
 }: {
   label: string;
   tone?: BadgeTone;
-  pulse?: boolean;
+  /** Set true strictly for live running hardware telemetry. */
+  live?: boolean;
   className?: string;
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wider font-mono-tabular whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-[6px] border px-2 py-0.5 text-xs font-medium leading-4 whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`}
     >
       <span
-        className={`h-1.5 w-1.5 rounded-full ${DOT_CLASSES[tone]} ${pulse ? "animate-pulse" : ""}`}
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[tone]} ${live ? "ieds-live-dot" : ""}`}
       />
       {label}
     </span>

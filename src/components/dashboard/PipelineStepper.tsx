@@ -14,8 +14,8 @@ export function PipelineStepper({
 
   return (
     <div
-      className="flex items-center min-w-[260px]"
-      aria-label={`Pipeline progress: ${stage.replaceAll("_", " ")}`}
+      className="flex items-center min-w-[232px]"
+      aria-label={`Pipeline progress: ${stage.replaceAll("_", " ").toLowerCase()}`}
     >
       {steps.map((step, idx) => {
         const isLast = idx === steps.length - 1;
@@ -23,41 +23,47 @@ export function PipelineStepper({
 
         const circleClasses =
           step.state === "completed"
-            ? "bg-emerald-600 border-emerald-600 text-white"
+            ? "bg-[var(--status-pass-dot)] border-[var(--status-pass-dot)] text-white"
             : isHoldStep
-              ? "bg-red-50 border-red-600 text-red-700 ring-2 ring-red-500/20"
+              ? "bg-[var(--status-fail-bg)] border-[var(--status-fail-dot)] text-[var(--status-fail)]"
               : step.state === "in_progress"
-                ? "bg-amber-50 border-amber-500 text-amber-800 ring-2 ring-amber-400/25"
-                : "bg-slate-100 border-slate-300 text-slate-400";
+                ? "bg-[var(--status-warn-bg)] border-[var(--status-warn-dot)] text-[var(--status-warn)]"
+                : "bg-[var(--surface-page)] border-[var(--hairline-strong)] text-[var(--text-muted)]";
 
         const lineClasses =
-          step.state === "completed" ? "bg-emerald-500" : "bg-slate-200";
+          step.state === "completed"
+            ? "bg-[var(--status-pass-dot)]/75"
+            : "bg-[var(--hairline-strong)]";
+
+        const labelClasses =
+          step.state === "completed"
+            ? "text-[var(--text-secondary)]"
+            : isHoldStep
+              ? "text-[var(--status-fail)] font-medium"
+              : step.state === "in_progress"
+                ? "text-[var(--text-primary)] font-medium"
+                : "text-[var(--text-muted)]";
 
         return (
           <React.Fragment key={step.bpCode}>
             <div
               className="flex flex-col items-center gap-1 shrink-0"
-              title={`${step.bpCode}: ${step.label} (${step.state.replace("_", " ")})`}
+              title={`${step.bpCode} · ${step.label} (${step.state.replace("_", " ")})`}
             >
               <div
-                className={`flex h-5 w-5 items-center justify-center rounded-full border text-[10px] font-mono-tabular font-bold transition-colors ${circleClasses}`}
+                className={`flex h-[18px] w-[18px] items-center justify-center rounded-full border text-[10px] font-mono-tabular font-medium transition-colors ${circleClasses}`}
               >
                 {step.state === "completed" ? (
-                  <Check className="h-3 w-3 stroke-[2.75]" />
+                  <Check
+                    aria-hidden="true"
+                    className="h-2.5 w-2.5 stroke-[2.5]"
+                  />
                 ) : (
                   step.stepNumber
                 )}
               </div>
               <span
-                className={`text-[9px] font-mono-tabular uppercase tracking-tight leading-none ${
-                  step.state === "completed"
-                    ? "text-emerald-700 font-semibold"
-                    : isHoldStep
-                      ? "text-red-700 font-semibold"
-                      : step.state === "in_progress"
-                        ? "text-amber-700 font-semibold"
-                        : "text-slate-400"
-                }`}
+                className={`text-[11px] leading-none whitespace-nowrap ${labelClasses}`}
               >
                 {step.shortLabel}
               </span>
@@ -65,7 +71,8 @@ export function PipelineStepper({
 
             {!isLast && (
               <div
-                className={`h-0.5 flex-1 mx-1 -mt-3 rounded-full ${lineClasses}`}
+                aria-hidden="true"
+                className={`h-[1.5px] flex-1 mx-1.5 -mt-3.5 rounded-full ${lineClasses}`}
               />
             )}
           </React.Fragment>

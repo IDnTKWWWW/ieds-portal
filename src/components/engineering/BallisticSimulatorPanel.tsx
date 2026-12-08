@@ -10,16 +10,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Cpu,
-  History,
-  Save,
-  Sliders,
-} from "lucide-react";
+import { AlertTriangle, Save } from "lucide-react";
 import type {
   BallisticSimulationRecord,
+  BallisticTrajectoryPoint,
   BlueprintRecord,
   SaveSimulationInput,
 } from "@/types/ieds";
@@ -28,10 +22,89 @@ import {
   MAX_SAFE_CHAMBER_PRESSURE_MPA,
   MAX_SAFE_STRESS_FACTOR,
 } from "@/lib/physics";
+import { formatDecimal, formatInteger } from "@/lib/format";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { Button } from "@/components/ui/Button";
+import { toast } from "@/components/ui/ToastProvider";
 
 function subscribeNoop() {
   return () => {};
+}
+
+interface SimulatorPreset {
+  id: string;
+  label: string;
+  muzzleVelocity: number;
+  projectileMass: number;
+  launchAngle: number;
+  dragCoeff: number;
+}
+
+const SIMULATOR_PRESETS: readonly SimulatorPreset[] = [
+  {
+    id: "nominal",
+    label: "Nominal",
+    muzzleVelocity: 960,
+    projectileMass: 185,
+    launchAngle: 28,
+    dragCoeff: 0.24,
+  },
+  {
+    id: "long-range",
+    label: "Long-range",
+    muzzleVelocity: 1280,
+    projectileMass: 240,
+    launchAngle: 36,
+    dragCoeff: 0.19,
+  },
+  {
+    id: "overstress",
+    label: "Overstress test",
+    muzzleVelocity: 1680,
+    projectileMass: 420,
+    launchAngle: 22,
+    dragCoeff: 0.22,
+  },
+];
+
+function TrajectoryTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload?: BallisticTrajectoryPoint }>;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
+
+  return (
+    <div className="rounded-[10px] border border-[var(--chrome-hairline-strong)] bg-[var(--chrome-deep)] px-3.5 py-2.5 font-mono-tabular text-xs shadow-[var(--shadow-float)]">
+      <div className="font-medium text-[var(--chrome-text-primary)]">
+        Range {formatInteger(pt.distance_m)} m
+      </div>
+      <div className="mt-1.5 space-y-1 text-[11px]">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[var(--chrome-text-muted)]">Altitude</span>
+          <span className="text-[var(--chrome-text-primary)]">
+            {formatInteger(pt.altitude_m)} m
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[var(--chrome-text-muted)]">Velocity</span>
+          <span className="text-[var(--chrome-text-primary)]">
+            {formatInteger(pt.velocity_mps)} m/s
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[var(--chrome-text-muted)]">Flight time</span>
+          <span className="text-[var(--chrome-text-secondary)]">
+            {formatDecimal(pt.t_s, 2)} s
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 interface BallisticSimulatorPanelProps {
@@ -73,11 +146,22 @@ export function BallisticSimulatorPanel({
     [muzzleVelocity, projectileMass, launchAngle, dragCoeff]
   );
 
+  function applyPreset(preset: SimulatorPreset) {
+    setMuzzleVelocity(preset.muzzleVelocity);
+    setProjectileMass(preset.projectileMass);
+    setLaunchAngle(preset.launchAngle);
+    setDragCoeff(preset.dragCoeff);
+  }
+
   function loadHistoryRun(run: BallisticSimulationRecord) {
     setMuzzleVelocity(Math.min(1800, Math.max(300, run.muzzle_velocity_mps)));
     setProjectileMass(Math.min(500, Math.max(5, run.projectile_mass_g)));
     setLaunchAngle(Math.min(45, Math.max(1, run.launch_angle_deg)));
     setDragCoeff(Math.min(0.55, Math.max(0.15, run.drag_coefficient)));
+    toast.info(
+      `Loaded run ${run.id.toUpperCase()}`,
+      `${run.muzzle_velocity_mps} m/s · ${run.projectile_mass_g} g · ${run.launch_angle_deg}°`
+    );
   }
 
   async function handleSave() {
@@ -91,67 +175,117 @@ export function BallisticSimulatorPanel({
     });
   }
 
-  const curveColor = liveSim.passed_threshold ? "#10B981" : "#EF4444";
+  const curveColor = liveSim.passed_threshold ? "#4CC38A" : "#E5484D";
 
   return (
-    <section className="space-y-4">
-      {/* Dark Obsidian Interactive Ballistics Telemetry Frame */}
-      <div className="rounded-lg border border-indigo-900/70 bg-[#090E2A] text-slate-100 shadow-sm overflow-hidden scada-grid-bg">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-400/20 bg-[#070B20]/90 px-5 py-3">
-          <div className="flex items-center gap-2.5">
-            <Cpu className="h-4 w-4 text-sky-400" />
-            <div>
-              <h2 className="text-xs font-mono-tabular font-bold uppercase tracking-[0.14em] text-white">
-                Interactive Ballistic Physics Simulator (AC3)
-              </h2>
-              <p className="text-[11px] text-indigo-200/70">
-                {selectedBlueprint
-                  ? `Active Target: ${selectedBlueprint.blueprint_code} (${selectedBlueprint.revision}) on CAD-AIR-01`
-                  : "Register or select a classified blueprint on the left to bind simulation runs"}
-              </p>
-            </div>
+    <section className="space-y-5">
+      {/* Calibrated Ink Dark Ballistic Physics Scope (BP2 Primary Moment) */}
+      <div className="overflow-hidden rounded-[16px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)] text-[var(--chrome-text-primary)] shadow-[var(--shadow-sm)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--scope-hairline)] px-6 py-4">
+          <div>
+            <h2 className="text-[15px] font-medium text-[var(--chrome-text-primary)]">
+              Ballistic physics simulator
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--chrome-text-secondary)]">
+              {selectedBlueprint ? (
+                <>
+                  Bound to{" "}
+                  <span
+                    translate="no"
+                    className="font-mono-tabular text-[var(--chrome-text-primary)]"
+                  >
+                    {selectedBlueprint.blueprint_code} (
+                    {selectedBlueprint.revision})
+                  </span>
+                </>
+              ) : (
+                "Register or select a blueprint to bind saved runs"
+              )}
+            </p>
           </div>
 
-          <span
-            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-mono-tabular text-[10px] font-bold uppercase ${
-              liveSim.passed_threshold
-                ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
-                : "border-red-400/45 bg-red-500/20 text-red-300"
-            }`}
-          >
-            {liveSim.passed_threshold ? (
-              <CheckCircle2 className="h-3.5 w-3.5" />
-            ) : (
-              <AlertTriangle className="h-3.5 w-3.5" />
-            )}
-            {liveSim.passed_threshold
-              ? "THRESHOLD PASS (STRESS ≤ 1.00)"
-              : "THRESHOLD FAIL — OVERSTRESS"}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              className="flex items-center gap-1"
+              role="group"
+              aria-label="Ballistic test presets"
+            >
+              {SIMULATOR_PRESETS.map((preset) => {
+                const isActive =
+                  muzzleVelocity === preset.muzzleVelocity &&
+                  projectileMass === preset.projectileMass &&
+                  launchAngle === preset.launchAngle &&
+                  dragCoeff === preset.dragCoeff;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => applyPreset(preset)}
+                    className={`ieds-press rounded-[6px] border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer ${
+                      isActive
+                        ? "border-white/25 bg-white/[0.12] text-white"
+                        : "border-[var(--scope-hairline)] bg-[var(--scope-card)] text-[var(--chrome-text-secondary)] hover:bg-[var(--scope-raised)] hover:text-white"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span
+              className={`inline-flex items-center gap-1.5 font-mono-tabular text-xs font-medium ${
+                liveSim.passed_threshold
+                  ? "text-[var(--status-pass-dark)]"
+                  : "text-[var(--status-fail-dark)]"
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-1.5 w-1.5 rounded-full ${
+                  liveSim.passed_threshold
+                    ? "bg-[var(--status-pass-dark)]"
+                    : "bg-[var(--status-fail-dark)]"
+                }`}
+              />
+              {liveSim.passed_threshold ? "Within yield" : "Overstress"}
+            </span>
+          </div>
         </div>
 
-        <div className="p-5 space-y-5">
-          {/* Controls Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-md border border-indigo-400/20 bg-[#0F163B]/90 p-4">
+        <div className="p-6 space-y-5">
+          {/* Accessible Calibrated Controls Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 rounded-[12px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-4">
             {/* Muzzle Velocity */}
             <div>
-              <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1.5">
-                <label htmlFor="sim-velocity" className="text-indigo-200">
-                  Muzzle Velocity (m/s)
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="sim-velocity"
+                  className="text-xs font-medium text-[var(--chrome-text-secondary)]"
+                >
+                  Muzzle velocity (m/s)
                 </label>
                 <input
                   id="sim-velocity-num"
+                  name="muzzle_velocity_mps"
+                  aria-label="Muzzle velocity in meters per second"
                   type="number"
+                  inputMode="numeric"
                   min={300}
                   max={1800}
                   step={1}
+                  autoComplete="off"
                   value={muzzleVelocity}
                   onChange={(e) =>
                     setMuzzleVelocity(
-                      Math.min(1800, Math.max(300, Number(e.target.value) || 300))
+                      Math.min(
+                        1800,
+                        Math.max(300, Number(e.target.value) || 300)
+                      )
                     )
                   }
-                  className="w-20 rounded border border-indigo-400/35 bg-[#070B20] px-2 py-0.5 text-right text-white font-mono-tabular text-xs"
+                  className="h-7 w-20 rounded-[6px] border border-[var(--chrome-hairline-strong)] bg-[var(--scope-bg)] px-2 text-right font-mono-tabular text-xs text-[var(--chrome-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
                 />
               </div>
               <input
@@ -162,9 +296,9 @@ export function BallisticSimulatorPanel({
                 step={10}
                 value={muzzleVelocity}
                 onChange={(e) => setMuzzleVelocity(Number(e.target.value))}
-                className="w-full accent-emerald-400 cursor-pointer"
+                className="ieds-range"
               />
-              <div className="flex justify-between font-mono-tabular text-[9px] text-slate-400">
+              <div className="flex justify-between font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
                 <span>300 m/s</span>
                 <span>1,800 m/s</span>
               </div>
@@ -172,23 +306,30 @@ export function BallisticSimulatorPanel({
 
             {/* Projectile Mass */}
             <div>
-              <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1.5">
-                <label htmlFor="sim-mass" className="text-indigo-200">
-                  Projectile Mass (g)
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="sim-mass"
+                  className="text-xs font-medium text-[var(--chrome-text-secondary)]"
+                >
+                  Projectile mass (g)
                 </label>
                 <input
                   id="sim-mass-num"
+                  name="projectile_mass_g"
+                  aria-label="Projectile mass in grams"
                   type="number"
+                  inputMode="numeric"
                   min={5}
                   max={500}
                   step={1}
+                  autoComplete="off"
                   value={projectileMass}
                   onChange={(e) =>
                     setProjectileMass(
                       Math.min(500, Math.max(5, Number(e.target.value) || 5))
                     )
                   }
-                  className="w-20 rounded border border-indigo-400/35 bg-[#070B20] px-2 py-0.5 text-right text-white font-mono-tabular text-xs"
+                  className="h-7 w-20 rounded-[6px] border border-[var(--chrome-hairline-strong)] bg-[var(--scope-bg)] px-2 text-right font-mono-tabular text-xs text-[var(--chrome-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
                 />
               </div>
               <input
@@ -199,9 +340,9 @@ export function BallisticSimulatorPanel({
                 step={5}
                 value={projectileMass}
                 onChange={(e) => setProjectileMass(Number(e.target.value))}
-                className="w-full accent-emerald-400 cursor-pointer"
+                className="ieds-range"
               />
-              <div className="flex justify-between font-mono-tabular text-[9px] text-slate-400">
+              <div className="flex justify-between font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
                 <span>5 g</span>
                 <span>500 g</span>
               </div>
@@ -209,23 +350,30 @@ export function BallisticSimulatorPanel({
 
             {/* Launch Angle */}
             <div>
-              <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1.5">
-                <label htmlFor="sim-angle" className="text-indigo-200">
-                  Launch Angle (deg)
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="sim-angle"
+                  className="text-xs font-medium text-[var(--chrome-text-secondary)]"
+                >
+                  Launch angle (deg)
                 </label>
                 <input
                   id="sim-angle-num"
+                  name="launch_angle_deg"
+                  aria-label="Launch angle in degrees"
                   type="number"
+                  inputMode="numeric"
                   min={1}
                   max={45}
                   step={1}
+                  autoComplete="off"
                   value={launchAngle}
                   onChange={(e) =>
                     setLaunchAngle(
                       Math.min(45, Math.max(1, Number(e.target.value) || 1))
                     )
                   }
-                  className="w-20 rounded border border-indigo-400/35 bg-[#070B20] px-2 py-0.5 text-right text-white font-mono-tabular text-xs"
+                  className="h-7 w-20 rounded-[6px] border border-[var(--chrome-hairline-strong)] bg-[var(--scope-bg)] px-2 text-right font-mono-tabular text-xs text-[var(--chrome-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
                 />
               </div>
               <input
@@ -236,9 +384,9 @@ export function BallisticSimulatorPanel({
                 step={1}
                 value={launchAngle}
                 onChange={(e) => setLaunchAngle(Number(e.target.value))}
-                className="w-full accent-sky-400 cursor-pointer"
+                className="ieds-range"
               />
-              <div className="flex justify-between font-mono-tabular text-[9px] text-slate-400">
+              <div className="flex justify-between font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
                 <span>1°</span>
                 <span>45°</span>
               </div>
@@ -246,23 +394,33 @@ export function BallisticSimulatorPanel({
 
             {/* Drag Coefficient */}
             <div>
-              <div className="flex items-center justify-between text-[11px] font-mono-tabular mb-1.5">
-                <label htmlFor="sim-drag" className="text-indigo-200">
-                  Drag Coefficient (Cd)
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="sim-drag"
+                  className="text-xs font-medium text-[var(--chrome-text-secondary)]"
+                >
+                  Drag coefficient (Cd)
                 </label>
                 <input
                   id="sim-drag-num"
+                  name="drag_coefficient"
+                  aria-label="Aerodynamic drag coefficient"
                   type="number"
+                  inputMode="decimal"
                   min={0.15}
                   max={0.55}
                   step={0.01}
+                  autoComplete="off"
                   value={dragCoeff}
                   onChange={(e) =>
                     setDragCoeff(
-                      Math.min(0.55, Math.max(0.15, Number(e.target.value) || 0.15))
+                      Math.min(
+                        0.55,
+                        Math.max(0.15, Number(e.target.value) || 0.15)
+                      )
                     )
                   }
-                  className="w-20 rounded border border-indigo-400/35 bg-[#070B20] px-2 py-0.5 text-right text-white font-mono-tabular text-xs"
+                  className="h-7 w-20 rounded-[6px] border border-[var(--chrome-hairline-strong)] bg-[var(--scope-bg)] px-2 text-right font-mono-tabular text-xs text-[var(--chrome-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
                 />
               </div>
               <input
@@ -273,269 +431,298 @@ export function BallisticSimulatorPanel({
                 step={0.01}
                 value={dragCoeff}
                 onChange={(e) => setDragCoeff(Number(e.target.value))}
-                className="w-full accent-sky-400 cursor-pointer"
+                className="ieds-range"
               />
-              <div className="flex justify-between font-mono-tabular text-[9px] text-slate-400">
-                <span>0.15 (Low Drag)</span>
-                <span>0.55 (High Drag)</span>
+              <div className="flex justify-between font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
+                <span>0.15 low drag</span>
+                <span>0.55 high drag</span>
               </div>
             </div>
           </div>
 
-          {/* 5 Live Telemetry Readouts */}
+          {/* 5 Calibrated Instrument Readouts */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-            <div className="rounded-md border border-indigo-400/20 bg-[#0F163B]/90 p-2.5">
-              <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                Effective Range
+            <div className="rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-3">
+              <div className="text-[11px] text-[var(--chrome-text-muted)] whitespace-nowrap">
+                Effective range
               </div>
-              <div className="mt-1 font-mono-tabular text-sm font-bold text-white">
-                {liveSim.effective_range_m.toLocaleString()} m
+              <div className="mt-1.5 font-mono-tabular text-[15px] font-medium leading-none whitespace-nowrap text-[var(--chrome-text-primary)]">
+                {formatInteger(liveSim.effective_range_m)} m
               </div>
-              <div className="font-mono-tabular text-[10px] text-slate-400">
-                TOF {liveSim.flight_time_s}s
+              <div className="mt-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-[var(--chrome-text-muted)]">
+                TOF {formatDecimal(liveSim.flight_time_s, 1)} s
               </div>
             </div>
 
-            <div className="rounded-md border border-indigo-400/20 bg-[#0F163B]/90 p-2.5">
-              <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                Apex Height
+            <div className="rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-3">
+              <div className="text-[11px] text-[var(--chrome-text-muted)] whitespace-nowrap">
+                Apex height
               </div>
-              <div className="mt-1 font-mono-tabular text-sm font-bold text-white">
-                {liveSim.apex_height_m.toLocaleString()} m
+              <div className="mt-1.5 font-mono-tabular text-[15px] font-medium leading-none whitespace-nowrap text-[var(--chrome-text-primary)]">
+                {formatInteger(liveSim.apex_height_m)} m
               </div>
-              <div className="font-mono-tabular text-[10px] text-slate-400">
+              <div className="mt-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-[var(--chrome-text-muted)]">
                 Angle {launchAngle}°
               </div>
             </div>
 
-            <div className="rounded-md border border-indigo-400/20 bg-[#0F163B]/90 p-2.5">
-              <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                Muzzle Energy
+            <div className="rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-3">
+              <div className="text-[11px] text-[var(--chrome-text-muted)] whitespace-nowrap">
+                Muzzle energy
               </div>
-              <div className="mt-1 font-mono-tabular text-sm font-bold text-sky-300">
+              <div className="mt-1.5 font-mono-tabular text-[15px] font-medium leading-none whitespace-nowrap text-[var(--chrome-text-primary)]">
                 {liveSim.muzzle_energy_j >= 1000
-                  ? `${(liveSim.muzzle_energy_j / 1000).toFixed(1)} kJ`
-                  : `${liveSim.muzzle_energy_j} J`}
+                  ? `${formatDecimal(liveSim.muzzle_energy_j / 1000, 1)} kJ`
+                  : `${formatInteger(liveSim.muzzle_energy_j)} J`}
               </div>
-              <div className="font-mono-tabular text-[10px] text-slate-400">
-                {liveSim.muzzle_energy_j.toLocaleString()} J
+              <div className="mt-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-[var(--chrome-text-muted)]">
+                {formatInteger(liveSim.muzzle_energy_j)} J
               </div>
             </div>
 
             <div
-              className={`rounded-md border p-2.5 ${
+              className={`rounded-[10px] border p-3 ${
                 liveSim.chamber_pressure_mpa > MAX_SAFE_CHAMBER_PRESSURE_MPA
-                  ? "border-red-400/50 bg-red-950/50"
-                  : "border-indigo-400/20 bg-[#0F163B]/90"
+                  ? "border-[var(--status-fail-dark)]/45 bg-[var(--status-fail-dark)]/10"
+                  : "border-[var(--scope-hairline)] bg-[var(--scope-card)]"
               }`}
             >
-              <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                Chamber Pressure
+              <div className="text-[11px] text-[var(--chrome-text-muted)] whitespace-nowrap">
+                Pressure
               </div>
               <div
-                className={`mt-1 font-mono-tabular text-sm font-bold ${
+                className={`mt-1.5 font-mono-tabular text-[15px] font-medium leading-none whitespace-nowrap ${
                   liveSim.chamber_pressure_mpa > MAX_SAFE_CHAMBER_PRESSURE_MPA
-                    ? "text-red-300"
-                    : "text-emerald-300"
+                    ? "text-[var(--status-fail-dark)]"
+                    : "text-[var(--status-pass-dark)]"
                 }`}
               >
-                {liveSim.chamber_pressure_mpa} MPa
+                {formatDecimal(liveSim.chamber_pressure_mpa, 1)} MPa
               </div>
-              <div className="font-mono-tabular text-[10px] text-slate-400">
-                Cap ≤ {MAX_SAFE_CHAMBER_PRESSURE_MPA} MPa
+              <div className="mt-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-[var(--chrome-text-muted)]">
+                Cap ≤ {MAX_SAFE_CHAMBER_PRESSURE_MPA}
               </div>
             </div>
 
             <div
-              className={`rounded-md border p-2.5 col-span-2 sm:col-span-1 ${
+              className={`col-span-2 sm:col-span-1 rounded-[10px] border p-3 ${
                 liveSim.structural_stress_factor > MAX_SAFE_STRESS_FACTOR
-                  ? "border-red-400/50 bg-red-950/50"
-                  : "border-indigo-400/20 bg-[#0F163B]/90"
+                  ? "border-[var(--status-fail-dark)]/45 bg-[var(--status-fail-dark)]/10"
+                  : "border-[var(--scope-hairline)] bg-[var(--scope-card)]"
               }`}
             >
-              <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                Stress Factor
+              <div className="text-[11px] text-[var(--chrome-text-muted)] whitespace-nowrap">
+                Stress factor
               </div>
               <div
-                className={`mt-1 font-mono-tabular text-sm font-bold ${
+                className={`mt-1.5 font-mono-tabular text-[15px] font-medium leading-none whitespace-nowrap ${
                   liveSim.structural_stress_factor > MAX_SAFE_STRESS_FACTOR
-                    ? "text-red-300"
-                    : "text-emerald-300"
+                    ? "text-[var(--status-fail-dark)]"
+                    : "text-[var(--status-pass-dark)]"
                 }`}
               >
-                {liveSim.structural_stress_factor.toFixed(2)}
+                {formatDecimal(liveSim.structural_stress_factor, 2)}
               </div>
-              <div className="font-mono-tabular text-[10px] text-slate-400">
+              <div className="mt-1.5 font-mono-tabular text-[11px] whitespace-nowrap text-[var(--chrome-text-muted)]">
                 Limit ≤ {MAX_SAFE_STRESS_FACTOR.toFixed(2)}
               </div>
             </div>
           </div>
 
           {!liveSim.passed_threshold && (
-            <div className="flex items-start gap-2 rounded-md border border-red-400/45 bg-red-950/55 px-3.5 py-2.5 text-xs text-red-200">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-[10px] border border-[var(--status-fail-dark)]/45 bg-[var(--status-fail-dark)]/10 px-4 py-3 text-xs text-[#FCA5A5]"
+            >
+              <AlertTriangle
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 text-[var(--status-fail-dark)] mt-0.5"
+                strokeWidth={1.5}
+              />
               <div>
-                <div className="font-mono-tabular font-bold uppercase text-red-300">
-                  Structural Failure Warning
+                <div className="font-medium text-white">
+                  Structural yield warning
                 </div>
-                <div className="mt-0.5">{liveSim.failure_reasons.join(" · ")}</div>
+                <div className="mt-0.5 leading-relaxed">
+                  {liveSim.failure_reasons.join(" · ")}
+                </div>
               </div>
             </div>
           )}
 
-          {/* Recharts Aerodynamic Trajectory Curve */}
-          <div className="rounded-md border border-indigo-400/20 bg-[#070B20]/90 p-3.5">
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-1.5 font-mono-tabular text-[10px] uppercase tracking-wider text-indigo-200">
-                <Sliders className="h-3.5 w-3.5 text-sky-400" />
-                2D Aerodynamic Drag Trajectory (Altitude m vs Range m)
+          {/* Hero 260px Aerodynamic Trajectory Curve */}
+          <div className="rounded-[12px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="text-xs font-medium text-[var(--chrome-text-secondary)]">
+                2D aerodynamic drag trajectory (altitude vs range)
               </div>
-              <span className="font-mono-tabular text-[10px] text-slate-400">
-                {liveSim.points.length} RK2 Samples
+              <span className="font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
+                {formatInteger(liveSim.points.length)} RK2 samples
               </span>
             </div>
 
-            <div className="h-[220px] w-full">
+            <div className="h-[260px] w-full">
               {isClient ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart
                     data={liveSim.points}
-                    margin={{ top: 10, right: 12, left: -12, bottom: 4 }}
+                    margin={{ top: 8, right: 12, left: -12, bottom: 4 }}
                   >
                     <defs>
                       <linearGradient id="trajFill" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={curveColor} stopOpacity={0.35} />
-                        <stop offset="95%" stopColor={curveColor} stopOpacity={0.02} />
+                        <stop
+                          offset="5%"
+                          stopColor={curveColor}
+                          stopOpacity={0.28}
+                        />
+                        <stop
+                          offset="95%"
+                          stopColor={curveColor}
+                          stopOpacity={0.02}
+                        />
                       </linearGradient>
                     </defs>
                     <CartesianGrid
                       strokeDasharray="3 3"
-                      stroke="rgba(148,163,184,0.16)"
+                      stroke="rgba(238, 240, 245, 0.07)"
                     />
                     <XAxis
                       dataKey="distance_m"
                       type="number"
                       domain={[0, "dataMax"]}
-                      tick={{ fill: "#CBD5E1", fontSize: 10, fontFamily: "monospace" }}
-                      axisLine={{ stroke: "rgba(148,163,184,0.25)" }}
+                      tick={{
+                        fill: "#A3A9B8",
+                        fontSize: 11,
+                        fontFamily: "var(--font-ibm-plex-mono), monospace",
+                      }}
+                      axisLine={{ stroke: "rgba(238, 240, 245, 0.1)" }}
                       tickLine={false}
-                      unit="m"
+                      unit=" m"
                     />
                     <YAxis
-                      tick={{ fill: "#94A3B8", fontSize: 10, fontFamily: "monospace" }}
+                      tick={{
+                        fill: "#7A8296",
+                        fontSize: 11,
+                        fontFamily: "var(--font-ibm-plex-mono), monospace",
+                      }}
                       axisLine={false}
                       tickLine={false}
-                      unit="m"
+                      unit=" m"
                     />
                     <Tooltip
-                      contentStyle={{
-                        backgroundColor: "#070B20",
-                        border: "1px solid rgba(129, 140, 248, 0.4)",
-                        borderRadius: "6px",
-                        fontSize: "11px",
-                        color: "#F8FAFC",
-                        fontFamily: "monospace",
-                      }}
-                      labelFormatter={(label) => `Range: ${String(label)} m`}
-                      formatter={(value, name, props) => {
-                        if (name === "altitude_m") {
-                          const pt = props?.payload as
-                            | { velocity_mps?: number; t_s?: number }
-                            | undefined;
-                          return [
-                            `${String(value)} m (v=${pt?.velocity_mps ?? 0} m/s, t=${pt?.t_s ?? 0}s)`,
-                            "Altitude",
-                          ];
-                        }
-                        return [String(value), String(name)];
-                      }}
+                      content={({ active, payload }) => (
+                        <TrajectoryTooltip active={active} payload={payload} />
+                      )}
                     />
                     <Area
                       type="monotone"
                       dataKey="altitude_m"
                       stroke={curveColor}
-                      strokeWidth={2.5}
+                      strokeWidth={2.2}
                       fill="url(#trajFill)"
                       isAnimationActive={false}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-full w-full flex items-center justify-center font-mono-tabular text-xs text-indigo-300/70">
-                  Initializing ballistic solver canvas...
+                <div className="flex h-full w-full items-center justify-center font-mono-tabular text-xs text-[var(--chrome-text-muted)]">
+                  Initializing ballistic solver…
                 </div>
               )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="font-mono-tabular text-[11px] text-indigo-200/80">
-              {selectedBlueprint
-                ? `Saving persists dataset to ballistic_simulations for ${selectedBlueprint.blueprint_code}.`
-                : "Upload a blueprint before saving a simulation run."}
+            <div className="text-xs text-[var(--chrome-text-secondary)]">
+              {selectedBlueprint ? (
+                <>
+                  Saves telemetry curve and yield check to{" "}
+                  <span
+                    translate="no"
+                    className="font-mono-tabular text-[var(--chrome-text-primary)]"
+                  >
+                    {selectedBlueprint.blueprint_code}
+                  </span>
+                </>
+              ) : (
+                "Upload a blueprint before saving a simulation run"
+              )}
             </div>
 
-            <button
-              type="button"
-              disabled={!canWrite || isSealed || !selectedBlueprint || isSaving}
+            <Button
+              variant="success"
+              size="md"
+              disabled={!canWrite || isSealed || !selectedBlueprint}
+              loading={isSaving}
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-4 py-2 font-mono-tabular text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
-              <Save className="h-3.5 w-3.5" />
-              {isSaving ? "Saving Run..." : "Save Simulation Run"}
-            </button>
+              {!isSaving && (
+                <Save aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
+              )}
+              {isSaving ? "Saving run…" : "Save simulation run"}
+            </Button>
           </div>
         </div>
       </div>
 
-      {/* Saved Simulation History for Selected Blueprint */}
-      <div className="rounded-lg border border-slate-300 bg-white shadow-xs overflow-hidden">
-        <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/80 px-4 py-2.5">
-          <div className="flex items-center gap-2 text-xs font-mono-tabular font-bold uppercase tracking-wider text-slate-900">
-            <History className="h-3.5 w-3.5 text-[#0B1354]" />
-            Saved Simulation Runs ({simulationsForBlueprint.length})
-          </div>
-          <span className="font-mono-tabular text-[10px] text-slate-500">
-            TABLE: ballistic_simulations
+      {/* Saved Simulation Runs Table */}
+      <div className="overflow-hidden rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] shadow-[var(--shadow-sm)]">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--hairline)] px-5 py-3.5">
+          <h3 className="text-[15px] font-medium text-[var(--text-primary)]">
+            Saved simulation runs
+          </h3>
+          <span className="font-mono-tabular text-xs text-[var(--text-muted)]">
+            {formatInteger(simulationsForBlueprint.length)} recorded
           </span>
         </div>
 
         {simulationsForBlueprint.length === 0 ? (
-          <div className="px-4 py-5 text-xs text-slate-500 text-center">
-            No saved ballistic runs for this blueprint yet. Configure parameters
-            above and click <strong>Save Simulation Run</strong>.
+          <div className="px-5 py-8 text-center text-xs text-[var(--text-secondary)]">
+            No saved ballistic runs for this blueprint yet. Adjust parameters
+            above and select{" "}
+            <span className="font-medium text-[var(--text-primary)]">
+              Save simulation run
+            </span>
+            .
           </div>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-[var(--hairline)]">
             {simulationsForBlueprint.map((run) => (
               <div
                 key={run.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-slate-50"
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs transition-colors hover:bg-[var(--surface-page)]/70"
               >
                 <div className="flex flex-wrap items-center gap-2.5">
                   <StatusBadge
-                    label={run.passed_threshold ? "PASS" : "FAIL"}
+                    label={run.passed_threshold ? "Pass" : "Fail"}
                     tone={run.passed_threshold ? "emerald" : "crimson"}
                   />
-                  <span className="font-mono-tabular font-bold text-[#0B1354]">
+                  <span
+                    translate="no"
+                    className="font-mono-tabular font-medium text-[var(--accent)]"
+                  >
                     {run.id.toUpperCase()}
                   </span>
-                  <span className="font-mono-tabular text-slate-700">
-                    {run.muzzle_velocity_mps} m/s · {run.projectile_mass_g}g ·{" "}
+                  <span className="font-mono-tabular text-[var(--text-secondary)]">
+                    {formatInteger(run.muzzle_velocity_mps)} m/s ·{" "}
+                    {formatInteger(run.projectile_mass_g)} g ·{" "}
                     {run.launch_angle_deg}° · Cd {run.drag_coefficient}
                   </span>
                 </div>
-                <div className="flex flex-wrap items-center gap-3 font-mono-tabular text-[11px] text-slate-600">
-                  <span>Range {run.effective_range_m.toLocaleString()}m</span>
-                  <span>{run.chamber_pressure_mpa} MPa</span>
-                  <span>Stress {run.structural_stress_factor.toFixed(2)}</span>
-                  <button
-                    type="button"
+
+                <div className="flex flex-wrap items-center gap-4 font-mono-tabular text-[var(--text-secondary)]">
+                  <span>{formatInteger(run.effective_range_m)} m</span>
+                  <span>{formatDecimal(run.chamber_pressure_mpa, 1)} MPa</span>
+                  <span>
+                    Stress {formatDecimal(run.structural_stress_factor, 2)}
+                  </span>
+                  <Button
+                    variant="secondary"
+                    size="sm"
                     onClick={() => loadHistoryRun(run)}
-                    className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#0B1354] hover:bg-slate-100 cursor-pointer"
                   >
                     Load
-                  </button>
+                  </Button>
                 </div>
               </div>
             ))}

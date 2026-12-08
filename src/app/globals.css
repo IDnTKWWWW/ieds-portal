@@ -1,54 +1,486 @@
 @import "tailwindcss";
 
 :root {
-  --infinitech-navy: #0b1354;
-  --infinitech-navy-deep: #070d3b;
-  --infinitech-navy-mid: #131f73;
-  --obsidian-scada: #090e2a;
-  --obsidian-card: #0f163b;
-  --workspace-bg: #f1f5f9;
-  --panel-bg: #ffffff;
-  --panel-muted: #f8fafc;
-  --panel-border: #cbd5e1;
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --status-pass: #059669;
-  --status-warn: #d97706;
-  --status-fail: #dc2626;
+  /* Ink Light Workspace Ramp */
+  --surface-page: #f5f7fa;
+  --surface-card: #ffffff;
+  --surface-raised: #eceff4;
+  --hairline: rgba(17, 24, 39, 0.09);
+  --hairline-strong: rgba(17, 24, 39, 0.16);
+  --text-primary: #111827;
+  --text-secondary: #4b5565;
+  --text-muted: #636c7e;
+
+  /* Quiet Ink Graphite Chrome Ramp (Top Bar & Sidebar) */
+  --chrome-deep: #07080d;
+  --chrome-bg: #0d1017;
+  --chrome-raised: #161b26;
+  --chrome-popover: #11141c;
+  --chrome-hairline: rgba(238, 240, 245, 0.08);
+  --chrome-hairline-strong: rgba(238, 240, 245, 0.15);
+  --chrome-text-primary: #eef0f5;
+  --chrome-text-secondary: #a3a9b8;
+  --chrome-text-muted: #7a8296;
+
+  /* Calibrated Ink Dark Instrument Scope Ramp (Telemetry & Oscilloscope Moments) */
+  --scope-bg: #0b0d14;
+  --scope-card: #11141c;
+  --scope-raised: #1a1e28;
+  --scope-hairline: rgba(238, 240, 245, 0.08);
+
+  /* Single Brand Accent — Infinitech Navy */
+  --accent: #0b1354;
+  --accent-hover: #131e6e;
+  --accent-soft: rgba(11, 19, 84, 0.07);
+  --accent-border: rgba(11, 19, 84, 0.2);
+
+  /* Toned Semantic Statuses */
+  --status-pass: #15803d;
+  --status-pass-dot: #16a34a;
+  --status-pass-bg: rgba(22, 163, 74, 0.08);
+  --status-pass-border: rgba(22, 163, 74, 0.22);
+  --status-pass-dark: #4cc38a;
+
+  --status-warn: #b45309;
+  --status-warn-dot: #d97706;
+  --status-warn-bg: rgba(217, 119, 6, 0.09);
+  --status-warn-border: rgba(217, 119, 6, 0.24);
+  --status-warn-dark: #f5b942;
+
+  --status-fail: #b91c1c;
+  --status-fail-dot: #dc2626;
+  --status-fail-bg: rgba(220, 38, 38, 0.08);
+  --status-fail-border: rgba(220, 38, 38, 0.22);
+  --status-fail-dark: #e5484d;
+
+  /* Motion Curves & Elevation (Unslop + Emil Design-Eng) */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.05);
+  --shadow-float: 0 12px 32px rgba(11, 13, 20, 0.14), 0 2px 6px rgba(11, 13, 20, 0.06);
 }
 
 @theme inline {
-  --color-background: var(--workspace-bg);
+  --color-background: var(--surface-page);
   --color-foreground: var(--text-primary);
-  --color-infinitech-navy: var(--infinitech-navy);
-  --color-infinitech-navy-deep: var(--infinitech-navy-deep);
-  --color-obsidian-scada: var(--obsidian-scada);
-  --font-sans: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: var(--font-ibm-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
 }
 
 html,
 body {
-  background-color: var(--workspace-bg);
+  background-color: var(--surface-page);
   color: var(--text-primary);
-  font-family: var(--font-inter), "Inter", ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+button,
+a,
+input,
+select,
+textarea,
+summary {
+  touch-action: manipulation;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  scroll-margin-top: 4rem;
 }
 
 .font-mono-tabular {
-  font-family: var(--font-jetbrains-mono), "JetBrains Mono", ui-monospace, monospace;
+  font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-.tactical-grid-bg {
-  background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.09) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.09) 1px, transparent 1px);
-  background-size: 28px 28px;
+.tabular-nums-sans {
+  font-variant-numeric: tabular-nums;
 }
 
-.scada-grid-bg {
-  background-image:
-    linear-gradient(to right, rgba(99, 102, 241, 0.08) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(99, 102, 241, 0.08) 1px, transparent 1px);
-  background-size: 20px 20px;
+/* Tactile press feedback (Emil Design-Eng) */
+.ieds-press {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+}
+
+.ieds-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Hover-guarded button surface tokens (touch-safe) */
+.ieds-btn-primary {
+  background-color: var(--accent);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.ieds-btn-secondary {
+  background-color: var(--surface-card);
+  color: var(--text-primary);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-sm);
+}
+.ieds-btn-ghost {
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+.ieds-btn-success {
+  background-color: var(--status-pass);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.ieds-btn-danger {
+  background-color: var(--status-fail);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+.ieds-btn-chrome {
+  background-color: rgba(238, 240, 245, 0.04);
+  color: var(--chrome-text-primary);
+  border: 1px solid var(--chrome-hairline-strong);
+}
+.ieds-btn-chrome-ghost {
+  background-color: transparent;
+  color: var(--chrome-text-secondary);
+  border: 1px solid transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ieds-btn-primary:hover:not(:disabled) {
+    background-color: var(--accent-hover);
+  }
+  .ieds-btn-secondary:hover:not(:disabled) {
+    background-color: var(--surface-raised);
+    border-color: rgba(17, 24, 39, 0.24);
+  }
+  .ieds-btn-ghost:hover:not(:disabled) {
+    background-color: var(--surface-raised);
+    color: var(--text-primary);
+  }
+  .ieds-btn-success:hover:not(:disabled) {
+    background-color: #166534;
+  }
+  .ieds-btn-danger:hover:not(:disabled) {
+    background-color: #991b1b;
+  }
+  .ieds-btn-chrome:hover:not(:disabled) {
+    background-color: var(--chrome-raised);
+    border-color: rgba(238, 240, 245, 0.22);
+  }
+  .ieds-btn-chrome-ghost:hover:not(:disabled) {
+    background-color: rgba(238, 240, 245, 0.06);
+    color: var(--chrome-text-primary);
+  }
+  .ieds-nav-item:hover:not([data-active="true"]) {
+    background-color: rgba(238, 240, 245, 0.05);
+    color: var(--chrome-text-primary);
+  }
+  .group:hover .ieds-hover-arrow {
+    transform: translateX(2px);
+  }
+}
+
+/* Smooth Grid Accordion (Login Demo Role Drawer) */
+.ieds-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+.ieds-accordion[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.ieds-accordion > div {
+  overflow: hidden;
+}
+
+/* Subtle KPI Load Stagger (Single Calm Entrance, 40ms step) */
+@keyframes iedsFadeRise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ieds-kpi-stagger {
+  animation: iedsFadeRise 280ms var(--ease-out) both;
+}
+.ieds-kpi-stagger:nth-child(2) {
+  animation-delay: 40ms;
+}
+.ieds-kpi-stagger:nth-child(3) {
+  animation-delay: 80ms;
+}
+.ieds-kpi-stagger:nth-child(4) {
+  animation-delay: 120ms;
+}
+
+/* Centered Modal (Asymmetric 220ms enter / 160ms exit, never scale(0)) */
+.ieds-modal-backdrop {
+  opacity: 1;
+  transition: opacity 200ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.ieds-modal-backdrop[data-state="closed"] {
+  opacity: 0;
+  transition: opacity 160ms var(--ease-out);
+  pointer-events: none;
+}
+
+.ieds-modal-panel {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transform-origin: center;
+  transition:
+    opacity 220ms var(--ease-out),
+    transform 220ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+}
+
+.ieds-modal-panel[data-state="closed"] {
+  opacity: 0;
+  transform: scale(0.97) translateY(4px);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+/* Origin-Aware Upward Popover (Sidebar Role Switcher & Reset Confirmation) */
+.ieds-popover-up {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transform-origin: bottom center;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+
+/* Mobile Slide-Over Navigation Drawer */
+.ieds-drawer-backdrop {
+  opacity: 1;
+  transition: opacity 220ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.ieds-drawer-backdrop[data-state="closed"] {
+  opacity: 0;
+  transition: opacity 180ms var(--ease-out);
+  pointer-events: none;
+}
+
+.ieds-drawer-panel {
+  transform: translateX(0);
+  transition: transform 260ms var(--ease-drawer);
+
+  @starting-style {
+    transform: translateX(-100%);
+  }
+}
+
+.ieds-drawer-panel[data-state="closed"] {
+  transform: translateX(-100%);
+  transition: transform 180ms var(--ease-out);
+}
+
+/* Sonner-Style Stacked Interruptible Toast */
+.ieds-toast {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    transform 320ms var(--ease-out),
+    opacity 260ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    transform: translateY(100%) scale(0.96);
+  }
+}
+
+.ieds-toast[data-closing="true"] {
+  opacity: 0;
+  transform: translateY(16px) scale(0.96);
+  transition:
+    transform 200ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+
+/* Gap bridge between stacked toasts so pointer hover never flickers */
+.ieds-toast::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -12px;
+  height: 12px;
+}
+
+/* Single Live-Telemetry Pulse (Only for active running hardware, halted under reduced motion) */
+@keyframes iedsLivePulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.ieds-live-dot {
+  animation: iedsLivePulse 2.2s ease-in-out infinite;
+}
+
+/* Calibrated Dark Instrument Range Slider (BP2 Ballistic Simulator) */
+.ieds-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.ieds-range:focus-visible {
+  outline: none;
+}
+
+.ieds-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(238, 240, 245, 0.15);
+}
+
+.ieds-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 14px;
+  width: 14px;
+  margin-top: -5px;
+  border-radius: 9999px;
+  background: #eef0f5;
+  border: 2px solid #0b0d14;
+  box-shadow: 0 0 0 1px rgba(238, 240, 245, 0.35);
+  transition:
+    transform 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out),
+    background-color 150ms var(--ease-out);
+}
+
+.ieds-range:active::-webkit-slider-thumb {
+  transform: scale(1.14);
+}
+
+.ieds-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45);
+}
+
+.ieds-range::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: rgba(238, 240, 245, 0.15);
+}
+
+.ieds-range::-moz-range-thumb {
+  height: 14px;
+  width: 14px;
+  border-radius: 9999px;
+  background: #eef0f5;
+  border: 2px solid #0b0d14;
+  box-shadow: 0 0 0 1px rgba(238, 240, 245, 0.35);
+  transition:
+    transform 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out);
+}
+
+.ieds-range:active::-moz-range-thumb {
+  transform: scale(1.14);
+}
+
+.ieds-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45);
+}
+
+/* Reduced Motion — Keep calm opacity fades, remove transform/looping motion */
+@media (prefers-reduced-motion: reduce) {
+  .ieds-press:active:not(:disabled) {
+    transform: none;
+  }
+
+  .ieds-modal-panel,
+  .ieds-modal-panel[data-state="closed"],
+  .ieds-popover-up,
+  .ieds-toast,
+  .ieds-toast[data-closing="true"] {
+    transform: none !important;
+    transition: opacity 150ms ease !important;
+
+    @starting-style {
+      transform: none !important;
+      opacity: 0;
+    }
+  }
+
+  .ieds-drawer-panel,
+  .ieds-drawer-panel[data-state="closed"] {
+    transition: opacity 150ms ease !important;
+  }
+
+  .ieds-live-dot,
+  .ieds-kpi-stagger,
+  .animate-pulse,
+  .animate-ping {
+    animation: none !important;
+  }
+
+  .ieds-accordion {
+    transition: none !important;
+  }
+
+  .group:hover .ieds-hover-arrow {
+    transform: none !important;
+  }
+
+  .ieds-range:active::-webkit-slider-thumb,
+  .ieds-range:active::-moz-range-thumb {
+    transform: none !important;
+  }
 }

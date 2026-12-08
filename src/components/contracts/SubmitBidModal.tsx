@@ -1,13 +1,20 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertTriangle, FilePlus2, ShieldAlert } from "lucide-react";
+import { FilePlus2, ShieldAlert } from "lucide-react";
 import type {
   PartnerRecord,
   SecurityClassification,
   SubmitBidInput,
 } from "@/types/ieds";
 import { TacticalModal } from "@/components/shared/TacticalModal";
+import { Button } from "@/components/ui/Button";
+import {
+  FieldError,
+  FieldLabel,
+  inputStyles,
+  selectStyles,
+} from "@/components/ui/Field";
 
 interface SubmitBidModalProps {
   open: boolean;
@@ -71,47 +78,42 @@ export function SubmitBidModal({
     <TacticalModal
       open={open}
       onClose={onClose}
-      badge="BP1 // DEFENSE PROCUREMENT"
-      title="Submit New Defense Bid"
-      subtitle="Creates a federal procurement contract record at stage BID_SUBMITTED."
+      badge="BP1 · Defense procurement"
+      title="Submit new defense bid"
+      subtitle="Creates a federal procurement contract record at the Bid submitted stage"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label
-              htmlFor="bid-contract-num"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Contract Number
-            </label>
+            <FieldLabel htmlFor="bid-contract-num">Contract number</FieldLabel>
             <input
               id="bid-contract-num"
+              name="contract_number"
               type="text"
               required
+              autoComplete="off"
+              spellCheck={false}
+              translate="no"
               value={contractNumber}
               onChange={(e) => setContractNumber(e.target.value)}
-              placeholder="W56HZV-26-C-0215"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular uppercase text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              placeholder="W56HZV-26-C-0215…"
+              className={inputStyles({ mono: true, className: "uppercase" })}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="bid-partner"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Defense Partner
-            </label>
+            <FieldLabel htmlFor="bid-partner">Defense partner</FieldLabel>
             <select
               id="bid-partner"
+              name="partner_id"
               value={partnerId || partners[0]?.id || ""}
               onChange={(e) => setPartnerId(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              className={selectStyles()}
             >
               {partners.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.organization_name} ({p.cage_code}){" "}
-                  {p.itar_verified ? "✓ ITAR" : "⚠ UNVERIFIED"}
+                  {p.organization_name} ({p.cage_code}) —{" "}
+                  {p.itar_verified ? "ITAR verified" : "ITAR unverified"}
                 </option>
               ))}
             </select>
@@ -119,152 +121,139 @@ export function SubmitBidModal({
         </div>
 
         {selectedPartner && !selectedPartner.itar_verified && (
-          <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700 mt-0.5" />
-            <span>
-              <strong>{selectedPartner.organization_name}</strong> is currently{" "}
-              <strong>ITAR UNVERIFIED</strong>. Bidding and R&amp;D/Fabrication
-              are permitted, but final BP5 ITAR export dispatch will remain
-              blocked until cleared by an ITAR Officer.
+          <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--status-warn)]">
+            <ShieldAlert
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 mt-0.5"
+              strokeWidth={1.5}
+            />
+            <span className="leading-relaxed">
+              <strong className="font-medium text-[var(--text-primary)]">
+                {selectedPartner.organization_name}
+              </strong>{" "}
+              is currently ITAR unverified. Bidding, R&amp;D, and fabrication
+              are allowed, but final BP5 export dispatch stays blocked until
+              cleared by an ITAR Officer.
             </span>
           </div>
         )}
 
         <div>
-          <label
-            htmlFor="bid-title"
-            className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-          >
-            Program / Ordnance Title
-          </label>
+          <FieldLabel htmlFor="bid-title">Program or ordnance title</FieldLabel>
           <input
             id="bid-title"
+            name="title"
             type="text"
             required
+            autoComplete="off"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g., 120mm Programmable Airburst Munition Assembly"
-            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+            placeholder="e.g., 120mm Programmable Airburst Munition Assembly…"
+            className={inputStyles()}
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label
-              htmlFor="bid-value"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Contract Value (USD)
-            </label>
+            <FieldLabel htmlFor="bid-value">Contract value (USD)</FieldLabel>
             <input
               id="bid-value"
+              name="contract_value_usd"
               type="number"
+              inputMode="numeric"
               min={1}
               step={1}
               required
+              autoComplete="off"
               value={valueUsd}
               onChange={(e) => setValueUsd(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              className={inputStyles({ mono: true })}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="bid-qty"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Quantity (Units)
-            </label>
+            <FieldLabel htmlFor="bid-qty">Quantity (units)</FieldLabel>
             <input
               id="bid-qty"
+              name="quantity_units"
               type="number"
+              inputMode="numeric"
               min={1}
+              step={1}
               required
+              autoComplete="off"
               value={quantityUnits}
               onChange={(e) => setQuantityUnits(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              className={inputStyles({ mono: true })}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="bid-date"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Target Delivery
-            </label>
+            <FieldLabel htmlFor="bid-date">Target delivery</FieldLabel>
             <input
               id="bid-date"
+              name="target_delivery_date"
               type="date"
               required
+              autoComplete="off"
               value={targetDate}
               onChange={(e) => setTargetDate(e.target.value)}
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              className={inputStyles({ mono: true })}
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-center">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
           <div>
-            <label
-              htmlFor="bid-class"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Security Classification
-            </label>
+            <FieldLabel htmlFor="bid-class">Security classification</FieldLabel>
             <select
               id="bid-class"
+              name="classification"
               value={classification}
               onChange={(e) =>
                 setClassification(e.target.value as SecurityClassification)
               }
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              className={selectStyles({ mono: true })}
             >
               <option value="CUI">CUI</option>
-              <option value="SECRET">SECRET</option>
-              <option value="TOP_SECRET">TOP SECRET</option>
+              <option value="SECRET">Secret</option>
+              <option value="TOP_SECRET">Top Secret</option>
             </select>
           </div>
 
-          <label className="flex items-center gap-2 pt-4 text-slate-700 cursor-pointer">
+          <label className="flex h-9 items-center gap-2.5 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer select-none">
             <input
               type="checkbox"
+              name="itar_controlled"
               checked={itarControlled}
               onChange={(e) => setItarControlled(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 text-[#0B1354] focus:ring-[#0B1354]"
+              className="h-4 w-4 rounded border-[var(--hairline-strong)] accent-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             />
-            <span className="font-semibold">
-              USML / ITAR Controlled Munitions Article
-            </span>
+            <span>USML / ITAR controlled article</span>
           </label>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        <FieldError message={error} />
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 font-mono-tabular font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
-          >
+        <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
+          <Button variant="secondary" size="md" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            disabled={submitting}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[#0B1354] px-4 py-2 font-mono-tabular font-semibold text-white hover:bg-[#131F73] disabled:opacity-50 cursor-pointer"
+            variant="primary"
+            size="md"
+            loading={submitting}
           >
-            <FilePlus2 className="h-3.5 w-3.5" />
-            {submitting ? "Submitting Bid..." : "Submit Bid (BP1)"}
-          </button>
+            {!submitting && (
+              <FilePlus2
+                aria-hidden="true"
+                className="h-4 w-4"
+                strokeWidth={1.5}
+              />
+            )}
+            {submitting ? "Submitting bid…" : "Submit bid"}
+          </Button>
         </div>
       </form>
     </TacticalModal>

@@ -14,25 +14,62 @@ import {
 } from "recharts";
 import {
   Activity,
-  AlertTriangle,
   CheckCircle2,
   Crosshair,
   FileDown,
   Flame,
-  Radio,
   ShieldAlert,
 } from "lucide-react";
 import type {
   EquipmentAssetRecord,
+  LiveFireTelemetryPoint,
   LiveFireTestView,
 } from "@/types/ieds";
 import {
   AS9100_MAX_DISPERSION_MOA,
   AS9100_MAX_PEAK_PRESSURE_MPA,
 } from "@/lib/live-fire-telemetry";
+import { formatDecimal, formatInteger } from "@/lib/format";
+import { Button } from "@/components/ui/Button";
 
 function subscribeNoop() {
   return () => {};
+}
+
+function OscilloscopeTooltip({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: ReadonlyArray<{ payload?: LiveFireTelemetryPoint }>;
+}) {
+  if (!active || !payload || payload.length === 0) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
+
+  return (
+    <div className="rounded-[10px] border border-[var(--chrome-hairline-strong)] bg-[var(--chrome-deep)] px-3.5 py-2.5 font-mono-tabular text-xs shadow-[var(--shadow-float)]">
+      <div className="font-medium text-[var(--chrome-text-primary)]">
+        t = {formatDecimal(pt.t_ms, 2)} ms
+      </div>
+      <div className="mt-1.5 space-y-1 text-[11px]">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[var(--chrome-text-muted)]">
+            Chamber pressure
+          </span>
+          <span className="text-[var(--status-warn-dark)]">
+            {formatDecimal(pt.pressure_mpa, 1)} MPa
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[var(--chrome-text-muted)]">Bore velocity</span>
+          <span className="text-[#38BDF8]">
+            {formatDecimal(pt.velocity_mps, 1)} m/s
+          </span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 interface LiveFireTelemetryHudProps {
@@ -87,123 +124,188 @@ export function LiveFireTelemetryHud({
   const chartData = activeTest?.telemetry_series_json ?? [];
   const pressureColor = activeTest
     ? activeTest.as9100_pass
-      ? "#F59E0B"
-      : "#EF4444"
-    : "#F59E0B";
+      ? "#F5B942"
+      : "#E5484D"
+    : "#F5B942";
+
+  const rigOnline = !rigAsset || rigAsset.status === "ONLINE";
 
   return (
-    <section className="rounded-lg border border-indigo-900/70 bg-[#090E2A] text-slate-100 shadow-sm overflow-hidden scada-grid-bg">
-      {/* HUD Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-indigo-400/20 bg-[#070B20]/90 px-5 py-3">
-        <div className="flex items-center gap-2.5">
-          <Crosshair className="h-4 w-4 text-amber-400" />
+    <section
+      aria-label="Live-fire chamber oscilloscope"
+      className="overflow-hidden rounded-[16px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)] text-[var(--chrome-text-primary)] shadow-[var(--shadow-sm)]"
+    >
+      {/* Calibrated Instrument Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--scope-hairline)] px-6 py-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] text-[var(--status-warn-dark)]">
+            <Crosshair className="h-4 w-4" aria-hidden="true" />
+          </div>
           <div>
-            <h2 className="text-xs font-mono-tabular font-bold uppercase tracking-[0.14em] text-white">
-              Live-Fire Chamber Telemetry Runner (AC4 // RIG-BAL-01)
+            <h2 className="text-[15px] font-medium text-[var(--chrome-text-primary)]">
+              Live-fire chamber oscilloscope
             </h2>
-            <p className="text-[11px] text-indigo-200/70">
-              {batchCode
-                ? `Target Lot: ${batchCode} (${contractNumber}) · SCADA RTOS High-Frequency Pressure & Velocity Capture`
-                : `No completed fabrication batch linked to ${contractNumber}`}
+            <p className="mt-0.5 text-xs text-[var(--chrome-text-secondary)]">
+              {batchCode ? (
+                <>
+                  Target lot{" "}
+                  <span
+                    translate="no"
+                    className="font-mono-tabular text-[var(--chrome-text-primary)]"
+                  >
+                    {batchCode}
+                  </span>{" "}
+                  ({contractNumber}) · high-frequency pressure &amp; velocity
+                  capture
+                </>
+              ) : (
+                `No completed fabrication lot linked to ${contractNumber}`
+              )}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 font-mono-tabular text-[10px]">
-          <span className="inline-flex items-center gap-1.5 rounded border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-emerald-300 font-semibold">
-            <Radio className="h-3 w-3 animate-pulse" />
-            {rigAsset
-              ? `${rigAsset.asset_code} ${rigAsset.status} (${rigAsset.utilization_pct}%)`
-              : "RIG-BAL-01 ONLINE"}
+        <div className="flex flex-wrap items-center gap-3 font-mono-tabular text-xs">
+          <span className="inline-flex items-center gap-1.5 text-[var(--chrome-text-secondary)]">
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 rounded-full ${
+                rigOnline
+                  ? "bg-[var(--status-pass-dark)]"
+                  : "bg-[var(--status-warn-dark)]"
+              }`}
+            />
+            <span translate="no" className="text-[var(--chrome-text-primary)]">
+              {rigAsset ? rigAsset.asset_code : "RIG-BAL-01"}
+            </span>
+            <span>
+              {rigAsset
+                ? `${rigAsset.status.toLowerCase()} · ${rigAsset.utilization_pct}%`
+                : "online"}
+            </span>
           </span>
           {rigAsset && (
-            <span className="rounded bg-white/8 px-2 py-0.5 text-indigo-200">
+            <span
+              translate="no"
+              className="rounded-[6px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] px-2 py-0.5 text-[11px] text-[var(--chrome-text-muted)]"
+            >
               {rigAsset.firmware_version}
             </span>
           )}
         </div>
       </div>
 
-      <div className="p-5 space-y-5">
+      <div className="p-6 space-y-5">
         {/* Runner Control Bar */}
         <form
           onSubmit={handleRun}
-          className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-end rounded-md border border-indigo-400/20 bg-[#0F163B]/90 p-4 text-xs"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end rounded-[12px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-4"
         >
           <div className="lg:col-span-2">
             <label
               htmlFor="qa-rounds"
-              className="block font-mono-tabular text-[10px] font-semibold uppercase text-indigo-200 mb-1"
+              className="mb-1.5 block text-xs font-medium text-[var(--chrome-text-secondary)]"
             >
-              Rounds Fired (10–100)
+              Rounds (10–100)
             </label>
             <input
               id="qa-rounds"
+              name="rounds_fired"
               type="number"
+              inputMode="numeric"
               min={10}
               max={100}
               step={1}
+              autoComplete="off"
               value={roundsFired}
               onChange={(e) => setRoundsFired(e.target.value)}
               disabled={!canRunCapture || isRunning}
-              className="w-full rounded border border-indigo-400/35 bg-[#070B20] px-2.5 py-2 font-mono-tabular text-white disabled:opacity-50 focus:border-emerald-400 focus:outline-none"
+              className="h-9 w-full rounded-[8px] border border-[var(--chrome-hairline-strong)] bg-[var(--scope-bg)] px-3 font-mono-tabular text-sm text-[var(--chrome-text-primary)] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             />
           </div>
 
           <div className="lg:col-span-4">
             <label
               htmlFor="qa-notes"
-              className="block font-mono-tabular text-[10px] font-semibold uppercase text-indigo-200 mb-1"
+              className="mb-1.5 block text-xs font-medium text-[var(--chrome-text-secondary)]"
             >
-              Inspector Notes (Optional)
+              Inspector notes (optional)
             </label>
             <input
               id="qa-notes"
+              name="notes"
               type="text"
+              autoComplete="off"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               disabled={!canRunCapture || isRunning}
-              placeholder="e.g., Ambient 22°C acceptance series..."
-              className="w-full rounded border border-indigo-400/35 bg-[#070B20] px-2.5 py-2 text-white placeholder:text-slate-400 disabled:opacity-50 focus:border-emerald-400 focus:outline-none"
+              placeholder="e.g., Ambient 22°C acceptance series…"
+              className="h-9 w-full rounded-[8px] border border-[var(--chrome-hairline-strong)] bg-[var(--scope-bg)] px-3 text-sm text-[var(--chrome-text-primary)] placeholder:text-[var(--chrome-text-muted)] disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
             />
           </div>
 
+          {/* Tactile role="switch" Fault-Injection Control */}
           <div className="lg:col-span-3">
-            <label
-              className={`flex items-center gap-2 rounded border px-3 py-2 cursor-pointer transition-colors ${
-                injectFault
-                  ? "border-red-400/60 bg-red-500/20 text-red-200"
-                  : "border-amber-400/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/15"
-              } ${!canRunCapture ? "opacity-50 cursor-not-allowed" : ""}`}
-            >
-              <input
-                type="checkbox"
-                checked={injectFault}
-                disabled={!canRunCapture || isRunning}
-                onChange={(e) => setInjectFault(e.target.checked)}
-                className="h-3.5 w-3.5 accent-red-500"
-              />
-              <span className="font-mono-tabular text-[10px] font-bold uppercase leading-tight">
-                Inject Fault (Overpressure / Dispersion)
+            <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-[var(--chrome-text-secondary)]">
+              <span id="qa-fault-label">Fault injection</span>
+              <span
+                className={`font-mono-tabular text-[11px] ${
+                  injectFault
+                    ? "text-[var(--status-fail-dark)]"
+                    : "text-[var(--chrome-text-muted)]"
+                }`}
+              >
+                {injectFault ? "Armed" : "Off"}
               </span>
-            </label>
+            </div>
+            <button
+              id="qa-fault-switch"
+              type="button"
+              role="switch"
+              aria-checked={injectFault}
+              aria-labelledby="qa-fault-label"
+              disabled={!canRunCapture || isRunning}
+              onClick={() => setInjectFault((prev) => !prev)}
+              className={`ieds-press flex h-9 w-full items-center justify-between gap-2.5 rounded-[8px] border px-3 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                injectFault
+                  ? "border-[var(--status-fail-dark)]/50 bg-[#E5484D]/[0.14] text-[#FCA5A5]"
+                  : "border-[var(--chrome-hairline-strong)] bg-[var(--scope-bg)] text-[var(--chrome-text-secondary)] hover:bg-[var(--scope-raised)] hover:text-[var(--chrome-text-primary)]"
+              }`}
+            >
+              <span className="truncate">
+                {injectFault ? "Overpressure / MOA fault" : "Nominal calibration"}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-[18px] w-8 shrink-0 items-center rounded-full transition-colors duration-[180ms] ${
+                  injectFault
+                    ? "bg-[var(--status-fail-dark)]"
+                    : "bg-white/[0.16]"
+                }`}
+              >
+                <span
+                  className="inline-block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform duration-[180ms] ease-[var(--ease-out)]"
+                  style={{
+                    transform: injectFault
+                      ? "translateX(16px)"
+                      : "translateX(2px)",
+                  }}
+                />
+              </span>
+            </button>
           </div>
 
           <div className="lg:col-span-3">
-            <button
+            <Button
               type="submit"
+              variant={injectFault ? "danger" : "success"}
+              size="md"
+              className="w-full"
               disabled={!canRunCapture || isRunning || !batchCode}
-              className={`flex w-full items-center justify-center gap-1.5 rounded-md px-3.5 py-2 font-mono-tabular text-xs font-bold uppercase text-white transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                injectFault
-                  ? "bg-red-600 hover:bg-red-500"
-                  : "bg-emerald-600 hover:bg-emerald-500"
-              }`}
             >
-              <Flame className="h-3.5 w-3.5" />
-              {isRunning
-                ? "Capturing Telemetry..."
-                : "Run Live-Fire Telemetry Capture"}
-            </button>
+              <Flame className="h-4 w-4" aria-hidden="true" />
+              {isRunning ? "Capturing telemetry…" : "Run live-fire capture"}
+            </Button>
           </div>
         </form>
 
@@ -212,233 +314,254 @@ export function LiveFireTelemetryHud({
           <>
             <div
               role="status"
-              className={`flex flex-wrap items-center justify-between gap-3 rounded-md border px-4 py-3 text-xs ${
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--scope-hairline)] border-l-[3px] bg-[var(--scope-card)] px-4 py-3 text-xs ${
                 activeTest.as9100_pass
-                  ? "border-emerald-400/45 bg-emerald-950/55 text-emerald-100"
-                  : "border-red-400/55 bg-red-950/65 text-red-100"
+                  ? "border-l-[var(--status-pass-dark)]"
+                  : "border-l-[var(--status-fail-dark)]"
               }`}
             >
-              <div className="flex items-start gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0">
                 {activeTest.as9100_pass ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+                  <CheckCircle2
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-pass-dark)]"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <ShieldAlert className="h-4 w-4 shrink-0 text-red-400 mt-0.5" />
+                  <ShieldAlert
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-fail-dark)]"
+                    aria-hidden="true"
+                  />
                 )}
-                <div>
-                  <div className="font-mono-tabular font-bold uppercase tracking-wider">
+                <div className="min-w-0">
+                  <div
+                    className={`font-medium ${
+                      activeTest.as9100_pass
+                        ? "text-[var(--status-pass-dark)]"
+                        : "text-[var(--status-fail-dark)]"
+                    }`}
+                  >
                     {activeTest.as9100_pass
-                      ? `AS9100D PASS — CERTIFICATE ${activeTest.certificate_number}`
-                      : "AS9100 FAIL — DISPATCH BLOCKED"}
+                      ? `AS9100D pass · Certificate ${activeTest.certificate_number}`
+                      : "AS9100D fail · Dispatch blocked"}
                   </div>
-                  <div className="mt-0.5 text-[11px] opacity-90">
-                    {activeTest.test_code} · {activeTest.notes}
+                  <div className="mt-0.5 text-xs text-[var(--chrome-text-secondary)]">
+                    <span
+                      translate="no"
+                      className="font-mono-tabular text-[var(--chrome-text-primary)]"
+                    >
+                      {activeTest.test_code}
+                    </span>
+                    {" · "}
+                    {activeTest.notes}
                   </div>
                 </div>
               </div>
 
               {activeTest.as9100_pass && (
-                <button
+                <Button
                   type="button"
+                  variant="success"
+                  size="sm"
                   disabled={downloadingTestId === activeTest.id}
                   onClick={() => onDownloadPdf(activeTest.id)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-600 px-3 py-1.5 font-mono-tabular text-[11px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 cursor-pointer"
                 >
-                  <FileDown className="h-3.5 w-3.5" />
+                  <FileDown className="h-3.5 w-3.5" aria-hidden="true" />
                   {downloadingTestId === activeTest.id
-                    ? "Generating PDF..."
-                    : "Download AS9100 Certificate (PDF)"}
-                </button>
+                    ? "Generating PDF…"
+                    : "Download AS9100 PDF"}
+                </Button>
               )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {/* 4-Metric Single-Line Instrument Readout Strip */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div
-                className={`rounded-md border p-3 ${
+                className={`rounded-[10px] border p-3.5 ${
                   activeTest.peak_pressure_mpa > AS9100_MAX_PEAK_PRESSURE_MPA
-                    ? "border-red-400/50 bg-red-950/45"
-                    : "border-indigo-400/20 bg-[#0F163B]/90"
+                    ? "border-[var(--status-fail-dark)]/45 bg-[#E5484D]/[0.1]"
+                    : "border-[var(--scope-hairline)] bg-[var(--scope-card)]"
                 }`}
               >
-                <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                  Peak Chamber Pressure
+                <div className="text-xs text-[var(--chrome-text-muted)]">
+                  Peak chamber pressure
                 </div>
                 <div
-                  className={`mt-1 font-mono-tabular text-base font-bold ${
+                  className={`mt-1.5 font-mono-tabular text-[19px] font-medium leading-tight whitespace-nowrap ${
                     activeTest.peak_pressure_mpa > AS9100_MAX_PEAK_PRESSURE_MPA
-                      ? "text-red-300"
-                      : "text-amber-300"
+                      ? "text-[var(--status-fail-dark)]"
+                      : "text-[var(--status-warn-dark)]"
                   }`}
                 >
-                  {activeTest.peak_pressure_mpa.toFixed(1)} MPa
+                  {formatDecimal(activeTest.peak_pressure_mpa, 1)} MPa
                 </div>
-                <div className="font-mono-tabular text-[10px] text-slate-400">
-                  Spec ≤ {AS9100_MAX_PEAK_PRESSURE_MPA} MPa
+                <div className="mt-1 font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
+                  Limit ≤ {AS9100_MAX_PEAK_PRESSURE_MPA} MPa
                 </div>
               </div>
 
-              <div className="rounded-md border border-indigo-400/20 bg-[#0F163B]/90 p-3">
-                <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                  Mean Muzzle Velocity
+              <div className="rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-3.5">
+                <div className="text-xs text-[var(--chrome-text-muted)]">
+                  Mean muzzle velocity
                 </div>
-                <div className="mt-1 font-mono-tabular text-base font-bold text-sky-300">
-                  {activeTest.mean_velocity_mps.toFixed(1)} m/s
+                <div className="mt-1.5 font-mono-tabular text-[19px] font-medium leading-tight text-[#38BDF8] whitespace-nowrap">
+                  {formatDecimal(activeTest.mean_velocity_mps, 1)} m/s
                 </div>
-                <div className="font-mono-tabular text-[10px] text-slate-400">
+                <div className="mt-1 font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
                   Spec 750–1,850 m/s
                 </div>
               </div>
 
               <div
-                className={`rounded-md border p-3 ${
+                className={`rounded-[10px] border p-3.5 ${
                   activeTest.dispersion_moa > AS9100_MAX_DISPERSION_MOA
-                    ? "border-red-400/50 bg-red-950/45"
-                    : "border-indigo-400/20 bg-[#0F163B]/90"
+                    ? "border-[var(--status-fail-dark)]/45 bg-[#E5484D]/[0.1]"
+                    : "border-[var(--scope-hairline)] bg-[var(--scope-card)]"
                 }`}
               >
-                <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                  Ballistic Dispersion
+                <div className="text-xs text-[var(--chrome-text-muted)]">
+                  Ballistic dispersion
                 </div>
                 <div
-                  className={`mt-1 font-mono-tabular text-base font-bold ${
+                  className={`mt-1.5 font-mono-tabular text-[19px] font-medium leading-tight whitespace-nowrap ${
                     activeTest.dispersion_moa > AS9100_MAX_DISPERSION_MOA
-                      ? "text-red-300"
-                      : "text-emerald-300"
+                      ? "text-[var(--status-fail-dark)]"
+                      : "text-[var(--status-pass-dark)]"
                   }`}
                 >
-                  {activeTest.dispersion_moa.toFixed(2)} MOA
+                  {formatDecimal(activeTest.dispersion_moa, 2)} MOA
                 </div>
-                <div className="font-mono-tabular text-[10px] text-slate-400">
-                  Spec ≤ {AS9100_MAX_DISPERSION_MOA} MOA
+                <div className="mt-1 font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
+                  Limit ≤ {AS9100_MAX_DISPERSION_MOA} MOA
                 </div>
               </div>
 
-              <div className="rounded-md border border-indigo-400/20 bg-[#0F163B]/90 p-3">
-                <div className="font-mono-tabular text-[9px] uppercase text-indigo-300/80">
-                  Sample Size / Telemetry
+              <div className="rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-3.5">
+                <div className="text-xs text-[var(--chrome-text-muted)]">
+                  Sample size
                 </div>
-                <div className="mt-1 font-mono-tabular text-base font-bold text-white">
-                  {activeTest.rounds_fired} rds
+                <div className="mt-1.5 font-mono-tabular text-[19px] font-medium leading-tight text-[var(--chrome-text-primary)] whitespace-nowrap">
+                  {formatInteger(activeTest.rounds_fired)} rds
                 </div>
-                <div className="font-mono-tabular text-[10px] text-slate-400">
-                  {chartData.length} RTOS waveform pts
+                <div className="mt-1 font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]">
+                  {formatInteger(chartData.length)} waveform points
                 </div>
               </div>
             </div>
 
-            {/* Dual-Metric Recharts ComposedChart */}
-            <div className="rounded-md border border-indigo-400/20 bg-[#070B20]/90 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <div className="flex items-center gap-2 font-mono-tabular text-[10px] uppercase tracking-wider text-indigo-200">
-                  <Activity className="h-3.5 w-3.5 text-amber-400" />
-                  Chamber Pressure (MPa) &amp; In-Bore Velocity (m/s) vs Time (ms)
+            {/* Dual-Axis 280px Calibrated ComposedChart */}
+            <div className="rounded-[12px] border border-[var(--scope-hairline)] bg-[var(--chrome-deep)] p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--chrome-text-secondary)]">
+                  <Activity
+                    className="h-3.5 w-3.5 text-[var(--status-warn-dark)]"
+                    aria-hidden="true"
+                  />
+                  Chamber pressure (MPa) &amp; in-bore velocity (m/s) vs time
+                  (ms)
                 </div>
-                <div className="flex items-center gap-3 font-mono-tabular text-[10px] text-slate-300">
-                  <span className="inline-flex items-center gap-1">
+                <div className="flex items-center gap-4 font-mono-tabular text-[11px] text-[var(--chrome-text-secondary)]">
+                  <span className="inline-flex items-center gap-1.5">
                     <span
+                      aria-hidden="true"
                       className="h-2 w-2 rounded-xs"
                       style={{ backgroundColor: pressureColor }}
                     />
                     Pressure (MPa)
                   </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-2 w-2 rounded-xs bg-sky-400" />
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-xs bg-[#38BDF8]"
+                    />
                     Velocity (m/s)
                   </span>
                 </div>
               </div>
 
-              <div className="h-[250px] w-full">
+              <div className="h-[280px] w-full">
                 {isClient ? (
                   <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart
                       data={chartData}
-                      margin={{ top: 10, right: 12, left: -10, bottom: 4 }}
+                      margin={{ top: 12, right: 10, left: -4, bottom: 4 }}
                     >
                       <defs>
-                        <linearGradient id="pressGrad" x1="0" y1="0" x2="0" y2="1">
+                        <linearGradient
+                          id="iedsPressGrad"
+                          x1="0"
+                          y1="0"
+                          x2="0"
+                          y2="1"
+                        >
                           <stop
                             offset="5%"
                             stopColor={pressureColor}
-                            stopOpacity={0.38}
+                            stopOpacity={0.34}
                           />
                           <stop
                             offset="95%"
                             stopColor={pressureColor}
-                            stopOpacity={0.03}
+                            stopOpacity={0.02}
                           />
                         </linearGradient>
                       </defs>
                       <CartesianGrid
                         strokeDasharray="3 3"
-                        stroke="rgba(148,163,184,0.16)"
+                        stroke="rgba(238,240,245,0.07)"
                       />
                       <XAxis
                         dataKey="t_ms"
                         tick={{
-                          fill: "#CBD5E1",
-                          fontSize: 10,
-                          fontFamily: "monospace",
+                          fill: "#9CA3B4",
+                          fontSize: 11,
+                          fontFamily: "var(--font-ibm-plex-mono), monospace",
                         }}
-                        axisLine={{ stroke: "rgba(148,163,184,0.25)" }}
+                        axisLine={{ stroke: "rgba(238,240,245,0.12)" }}
                         tickLine={false}
-                        unit="ms"
+                        unit=" ms"
                       />
                       <YAxis
                         yAxisId="pressure"
-                        domain={[0, (dataMax: number) => Math.max(660, Math.ceil(dataMax * 1.1))]}
+                        domain={[
+                          0,
+                          (dataMax: number) =>
+                            Math.max(660, Math.ceil(dataMax * 1.1)),
+                        ]}
                         tick={{
-                          fill: "#FBBF24",
-                          fontSize: 10,
-                          fontFamily: "monospace",
+                          fill: "#F5B942",
+                          fontSize: 11,
+                          fontFamily: "var(--font-ibm-plex-mono), monospace",
                         }}
                         axisLine={false}
                         tickLine={false}
                         unit=" MPa"
-                        width={62}
+                        width={74}
                       />
                       <YAxis
                         yAxisId="velocity"
                         orientation="right"
                         tick={{
                           fill: "#38BDF8",
-                          fontSize: 10,
-                          fontFamily: "monospace",
+                          fontSize: 11,
+                          fontFamily: "var(--font-ibm-plex-mono), monospace",
                         }}
                         axisLine={false}
                         tickLine={false}
                         unit=" m/s"
-                        width={64}
+                        width={78}
                       />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: "#070B20",
-                          border: "1px solid rgba(129, 140, 248, 0.4)",
-                          borderRadius: "6px",
-                          fontSize: "11px",
-                          color: "#F8FAFC",
-                          fontFamily: "monospace",
-                        }}
-                        labelFormatter={(label) => `t = ${String(label)} ms`}
-                        formatter={(value, name) => [
-                          name === "pressure_mpa"
-                            ? `${String(value)} MPa`
-                            : `${String(value)} m/s`,
-                          name === "pressure_mpa"
-                            ? "Chamber Pressure"
-                            : "Bore Velocity",
-                        ]}
-                      />
+                      <Tooltip content={<OscilloscopeTooltip />} />
                       <ReferenceLine
                         yAxisId="pressure"
                         y={AS9100_MAX_PEAK_PRESSURE_MPA}
-                        stroke="#EF4444"
+                        stroke="#E5484D"
                         strokeDasharray="5 4"
                         label={{
-                          value: "580 MPa CAP",
+                          value: "580 MPa limit",
                           position: "insideTopRight",
                           fill: "#FCA5A5",
-                          fontSize: 10,
-                          fontFamily: "monospace",
+                          fontSize: 11,
+                          fontFamily: "var(--font-ibm-plex-mono), monospace",
                         }}
                       />
                       <Area
@@ -446,8 +569,8 @@ export function LiveFireTelemetryHud({
                         type="monotone"
                         dataKey="pressure_mpa"
                         stroke={pressureColor}
-                        strokeWidth={2.2}
-                        fill="url(#pressGrad)"
+                        strokeWidth={2}
+                        fill="url(#iedsPressGrad)"
                         isAnimationActive={false}
                       />
                       <Line
@@ -455,30 +578,39 @@ export function LiveFireTelemetryHud({
                         type="monotone"
                         dataKey="velocity_mps"
                         stroke="#38BDF8"
-                        strokeWidth={2.2}
+                        strokeWidth={2}
                         dot={false}
                         isAnimationActive={false}
                       />
                     </ComposedChart>
                   </ResponsiveContainer>
                 ) : (
-                  <div className="h-full w-full flex items-center justify-center font-mono-tabular text-xs text-indigo-300/70">
-                    Connecting to RIG-BAL-01 sensor telemetry bus...
+                  <div className="flex h-full w-full items-center justify-center font-mono-tabular text-xs text-[var(--chrome-text-muted)]">
+                    Connecting to RIG-BAL-01 telemetry bus…
                   </div>
                 )}
               </div>
             </div>
           </>
         ) : (
-          <div className="rounded-md border border-dashed border-indigo-400/30 bg-[#070B20]/70 px-6 py-10 text-center">
-            <AlertTriangle className="mx-auto h-7 w-7 text-amber-400" />
-            <div className="mt-2 font-mono-tabular text-xs font-bold uppercase text-white">
-              Awaiting First Live-Fire Capture for {contractNumber}
+          <div className="rounded-[12px] border border-dashed border-[var(--chrome-hairline-strong)] bg-[var(--chrome-deep)] px-6 py-10 text-center">
+            <Crosshair
+              className="mx-auto h-6 w-6 text-[var(--chrome-text-muted)]"
+              aria-hidden="true"
+            />
+            <div className="mt-2.5 text-sm font-medium text-[var(--chrome-text-primary)]">
+              Awaiting first live-fire capture for{" "}
+              <span translate="no" className="font-mono-tabular">
+                {contractNumber}
+              </span>
             </div>
-            <p className="mt-1 text-[11px] text-indigo-200/75 max-w-md mx-auto">
-              Configure sample rounds above (optionally arming Fault Injection to
-              test automated AS9100 rejection) and click{" "}
-              <strong>Run Live-Fire Telemetry Capture</strong>.
+            <p className="mx-auto mt-1 max-w-md text-xs text-[var(--chrome-text-secondary)]">
+              Set the sample round count above (optionally arming fault
+              injection to test automated AS9100 rejection) and click{" "}
+              <span className="font-medium text-[var(--chrome-text-primary)]">
+                Run live-fire capture
+              </span>
+              .
             </p>
           </div>
         )}
