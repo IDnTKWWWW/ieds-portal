@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import { Check, Lock, ShieldAlert } from "lucide-react";
+import { ArrowRight, Check, Lock, ShieldAlert } from "lucide-react";
 import type { ContractStage } from "@/types/ieds";
 import { mapStageToFiveSteps, routeForGateStep } from "@/lib/rbac";
 
@@ -12,6 +12,7 @@ export function ProgramCustodyRail({
   stage,
   currentGate,
   hasItarHold = false,
+  flush = false,
   className = "",
 }: {
   contractId: string;
@@ -19,6 +20,7 @@ export function ProgramCustodyRail({
   stage: ContractStage;
   currentGate?: 1 | 2 | 3 | 4 | 5;
   hasItarHold?: boolean;
+  flush?: boolean;
   className?: string;
 }) {
   const steps = mapStageToFiveSteps(stage);
@@ -26,7 +28,11 @@ export function ProgramCustodyRail({
   return (
     <nav
       aria-label={`5-gate custody progression for ${contractNumber}`}
-      className={`overflow-x-auto rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-card)] ${className}`}
+      className={`overflow-x-auto ${
+        flush
+          ? "border-t border-[var(--hairline)] bg-[var(--surface-page)]/45"
+          : "rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-card)]"
+      } ${className}`}
     >
       <ol className="grid min-w-[540px] grid-cols-5 divide-x divide-[var(--hairline)]">
         {steps.map((step) => {
@@ -70,12 +76,11 @@ export function ProgramCustodyRail({
                 </span>
 
                 {isCompleted ? (
-                  <span
+                  <Check
                     aria-hidden="true"
-                    className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[var(--status-pass-bg)] text-[var(--status-pass)]"
-                  >
-                    <Check className="h-2.5 w-2.5" strokeWidth={2.5} />
-                  </span>
+                    className="h-3.5 w-3.5 text-[var(--status-pass)]"
+                    strokeWidth={2}
+                  />
                 ) : isHold ? (
                   <ShieldAlert
                     aria-hidden="true"
@@ -83,9 +88,10 @@ export function ProgramCustodyRail({
                     strokeWidth={1.75}
                   />
                 ) : isActive ? (
-                  <span
+                  <ArrowRight
                     aria-hidden="true"
-                    className="h-2 w-2 rounded-full bg-[var(--accent)]"
+                    className="h-3.5 w-3.5 text-[var(--accent)]"
+                    strokeWidth={1.75}
                   />
                 ) : (
                   <Lock

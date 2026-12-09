@@ -85,6 +85,7 @@ body {
   font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   caret-color: var(--accent);
   scrollbar-color: rgba(17, 24, 39, 0.22) transparent;
+  overflow-x: clip;
 }
 
 ::selection {
@@ -469,6 +470,7 @@ h6 {
   height: 20px;
   background: transparent;
   cursor: pointer;
+  touch-action: pan-y;
 }
 
 .ieds-range:focus-visible {
@@ -529,6 +531,23 @@ h6 {
 
 .ieds-range:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45);
+}
+
+@media (pointer: coarse) {
+  .ieds-range {
+    height: 36px;
+  }
+
+  .ieds-range::-webkit-slider-thumb {
+    height: 20px;
+    width: 20px;
+    margin-top: -8px;
+  }
+
+  .ieds-range::-moz-range-thumb {
+    height: 20px;
+    width: 20px;
+  }
 }
 
 /* Reduced Motion — Keep calm opacity fades, remove transform/looping motion */

@@ -21,12 +21,11 @@ export function DataLoadError({
       className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-4 rounded-[14px] border border-[var(--status-fail-border)] bg-[var(--surface-card)] px-5 py-4 shadow-[var(--shadow-sm)]"
     >
       <div className="flex items-start gap-3 min-w-0">
-        <span
+        <AlertTriangle
           aria-hidden="true"
-          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-[var(--status-fail-border)] bg-[var(--status-fail-bg)] text-[var(--status-fail)]"
-        >
-          <AlertTriangle className="h-4 w-4" strokeWidth={1.6} />
-        </span>
+          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-fail)]"
+          strokeWidth={1.65}
+        />
         <div className="min-w-0">
           <h2 className="text-sm font-medium text-[var(--text-primary)]">
             {title}

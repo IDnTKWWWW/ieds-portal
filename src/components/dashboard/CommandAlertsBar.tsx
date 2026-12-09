@@ -16,35 +16,33 @@ export function CommandAlertsBar({ alerts }: { alerts: OperationalAlert[] }) {
         return (
           <div
             key={alert.id}
-            className="relative flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 py-3 pl-4 pr-3.5"
+            role={isCritical ? "alert" : "status"}
+            className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-3"
           >
-            <span
-              aria-hidden="true"
-              className={`absolute inset-y-0 left-0 w-[3px] ${
-                isCritical
-                  ? "bg-[var(--status-fail-dot)]"
-                  : "bg-[var(--status-warn-dot)]"
-              }`}
-            />
-
             <div className="flex items-start gap-3 min-w-0">
               {isCritical ? (
                 <ShieldAlert
                   aria-hidden="true"
-                  className="h-4 w-4 shrink-0 text-[var(--status-fail)] mt-0.5"
-                  strokeWidth={1.5}
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-fail)]"
+                  strokeWidth={1.65}
                 />
               ) : (
                 <AlertTriangle
                   aria-hidden="true"
-                  className="h-4 w-4 shrink-0 text-[var(--status-warn)] mt-0.5"
-                  strokeWidth={1.5}
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]"
+                  strokeWidth={1.65}
                 />
               )}
 
               <div className="min-w-0">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                  <span
+                    className={`text-[13px] font-medium ${
+                      isCritical
+                        ? "text-[var(--status-fail)]"
+                        : "text-[var(--text-primary)]"
+                    }`}
+                  >
                     {alert.title}
                   </span>
                   <span
@@ -62,7 +60,7 @@ export function CommandAlertsBar({ alerts }: { alerts: OperationalAlert[] }) {
 
             <Link
               href={alert.target_route}
-              className="group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-colors"
+              className="ieds-touch-target group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-colors"
             >
               <span>{alert.action_label}</span>
               <ArrowRight

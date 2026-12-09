@@ -146,43 +146,43 @@ export function InfrastructureHud({
   return (
     <section
       aria-label="Equipment telemetry and infrastructure health"
-      className="overflow-hidden rounded-[16px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)] text-[var(--chrome-text-primary)] shadow-[var(--shadow-sm)]"
+      className="ieds-scope-deck"
     >
       {/* Instrument Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--scope-hairline)] px-6 py-4">
         <div>
-          <h2 className="text-[15px] font-medium text-[var(--chrome-text-primary)]">
+          <h2 className="ieds-h2 text-[var(--chrome-text-primary)]">
             Equipment telemetry &amp; infrastructure
           </h2>
-          <p className="mt-0.5 text-xs text-[var(--chrome-text-secondary)]">
+          <p className="mt-0.5 text-xs ieds-dark-copy text-[var(--chrome-text-secondary)]">
             Classified datacenter nodes, HSM vault, and 5-axis CNC floor load
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs font-mono-tabular">
-          <span className="inline-flex items-center gap-1.5 text-[var(--chrome-text-secondary)]">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-[var(--status-pass-dark)]"
-            />
+        <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono-tabular">
+          <span className="text-[var(--chrome-text-secondary)]">
             {onlineCount} of {nodes.length} nodes nominal
           </span>
           {warnCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-[var(--status-warn-dark)]">
+            <>
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full bg-[var(--status-warn-dark)]"
-              />
-              {warnCount} elevated load
-            </span>
+                className="text-[var(--chrome-text-muted)]"
+              >
+                ·
+              </span>
+              <span className="text-[var(--status-warn-dark)]">
+                {warnCount} elevated load
+              </span>
+            </>
           )}
         </div>
       </div>
 
-      {/* 8/4 Asymmetric Instrument Body */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 p-6">
+      {/* Seamless Flush 8/4 Hairline-Divided Metrology Deck (Zero Nested Cards) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 divide-y xl:divide-y-0 xl:divide-x divide-[var(--scope-hairline)]">
         {/* Hero Equipment Utilization Chart (8 cols) */}
-        <div className="xl:col-span-8 flex flex-col justify-between rounded-[12px] border border-[var(--scope-hairline)] bg-[var(--scope-card)] p-5">
+        <div className="xl:col-span-8 min-w-0 overflow-hidden flex flex-col justify-between bg-[var(--scope-bg)] p-6">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <div className="text-[13px] font-medium text-[var(--chrome-text-primary)]">
@@ -222,7 +222,7 @@ export function InfrastructureHud({
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={chartData}
-                  margin={{ top: 8, right: 8, left: -16, bottom: 4 }}
+                  margin={{ top: 8, right: 8, left: -12, bottom: 4 }}
                 >
                   <CartesianGrid
                     strokeDasharray="3 3"
@@ -243,7 +243,7 @@ export function InfrastructureHud({
                   <YAxis
                     domain={[0, 100]}
                     tick={{
-                      fill: "#7A8296",
+                      fill: "#8C95AA",
                       fontSize: 11,
                       fontFamily: "var(--font-ibm-plex-mono), monospace",
                     }}
@@ -286,9 +286,9 @@ export function InfrastructureHud({
           </div>
         </div>
 
-        {/* Compact Ranked Infrastructure Nodes Ledger (4 cols) */}
-        <div className="xl:col-span-4 flex flex-col overflow-hidden rounded-[12px] border border-[var(--scope-hairline)] bg-[var(--scope-card)]">
-          <div className="flex items-center justify-between border-b border-[var(--scope-hairline)] px-4 py-3">
+        {/* Flush Infrastructure Nodes Ledger (4 cols) */}
+        <div className="xl:col-span-4 min-w-0 overflow-hidden flex flex-col bg-[var(--scope-card)]">
+          <div className="flex items-center justify-between border-b border-[var(--scope-hairline)] px-5 py-3.5">
             <span className="text-[13px] font-medium text-[var(--chrome-text-primary)]">
               Infrastructure nodes
             </span>
@@ -311,35 +311,29 @@ export function InfrastructureHud({
                   ? "bg-[var(--status-warn-dark)]"
                   : "bg-[#607091]";
 
-              const dotColor = isOffline
-                ? "bg-[var(--status-fail-dark)]"
+              const iconColor = isOffline
+                ? "text-[var(--status-fail-dark)]"
                 : isWarn
-                  ? "bg-[var(--status-warn-dark)]"
-                  : "bg-[var(--status-pass-dark)]";
+                  ? "text-[var(--status-warn-dark)]"
+                  : "text-[var(--chrome-text-muted)]";
 
               return (
-                <div key={node.id} className="px-4 py-3">
+                <div key={node.id} className="px-5 py-3.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Icon
                         aria-hidden="true"
-                        className="h-4 w-4 shrink-0 text-[var(--chrome-text-muted)]"
+                        className={`h-4 w-4 shrink-0 ${iconColor}`}
                         strokeWidth={1.5}
                       />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            translate="no"
-                            className="truncate font-mono-tabular text-xs font-medium text-[var(--chrome-text-primary)]"
-                          >
-                            {node.node_name}
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotColor}`}
-                          />
+                        <div
+                          translate="no"
+                          className="truncate font-mono-tabular text-xs font-medium text-[var(--chrome-text-primary)]"
+                        >
+                          {node.node_name}
                         </div>
-                        <div className="truncate text-[11px] text-[var(--chrome-text-muted)]">
+                        <div className="truncate text-[11px] ieds-dark-copy text-[var(--chrome-text-muted)]">
                           {node.metric_value}
                         </div>
                       </div>

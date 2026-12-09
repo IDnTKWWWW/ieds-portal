@@ -1,25 +1,20 @@
 import React from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Clock,
+} from "lucide-react";
 
 export type BadgeTone = "emerald" | "amber" | "crimson" | "navy" | "slate";
 
-const TONE_CLASSES: Record<BadgeTone, string> = {
-  emerald:
-    "bg-[var(--status-pass-bg)] text-[var(--status-pass)] border-[var(--status-pass-border)]",
-  amber:
-    "bg-[var(--status-warn-bg)] text-[var(--status-warn)] border-[var(--status-warn-border)]",
-  crimson:
-    "bg-[var(--status-fail-bg)] text-[var(--status-fail)] border-[var(--status-fail-border)]",
-  navy: "bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]",
-  slate:
-    "bg-[var(--surface-raised)] text-[var(--text-secondary)] border-[var(--hairline)]",
-};
-
-const DOT_CLASSES: Record<BadgeTone, string> = {
-  emerald: "bg-[var(--status-pass-dot)]",
-  amber: "bg-[var(--status-warn-dot)]",
-  crimson: "bg-[var(--status-fail-dot)]",
-  navy: "bg-[var(--accent)]",
-  slate: "bg-[var(--text-muted)]",
+const TEXT_CLASSES: Record<BadgeTone, string> = {
+  emerald: "text-[var(--text-primary)]",
+  amber: "text-[var(--text-primary)]",
+  crimson: "text-[var(--status-fail)]",
+  navy: "text-[var(--text-primary)]",
+  slate: "text-[var(--text-secondary)]",
 };
 
 export function StatusBadge({
@@ -30,19 +25,50 @@ export function StatusBadge({
 }: {
   label: string;
   tone?: BadgeTone;
-  /** Set true strictly for live running hardware telemetry. */
+  /** Set true strictly for actively running CNC hardware telemetry. */
   live?: boolean;
   className?: string;
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-[6px] border px-2 py-0.5 text-xs font-medium leading-4 whitespace-nowrap ${TONE_CLASSES[tone]} ${className}`}
+      className={`inline-flex items-center gap-1.5 text-xs font-medium leading-4 whitespace-nowrap ${TEXT_CLASSES[tone]} ${className}`}
     >
-      <span
-        aria-hidden="true"
-        className={`h-1.5 w-1.5 shrink-0 rounded-full ${DOT_CLASSES[tone]} ${live ? "ieds-live-dot" : ""}`}
-      />
-      {label}
+      {tone === "emerald" && (
+        <Check
+          aria-hidden="true"
+          className="h-3.5 w-3.5 shrink-0 text-[var(--status-pass)]"
+          strokeWidth={2}
+        />
+      )}
+      {tone === "amber" &&
+        (live ? (
+          <Activity
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--status-warn)] ieds-live-dot"
+            strokeWidth={1.75}
+          />
+        ) : (
+          <Clock
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]"
+            strokeWidth={1.75}
+          />
+        ))}
+      {tone === "crimson" && (
+        <AlertTriangle
+          aria-hidden="true"
+          className="h-3.5 w-3.5 shrink-0 text-[var(--status-fail)]"
+          strokeWidth={1.75}
+        />
+      )}
+      {tone === "navy" && (
+        <ArrowRight
+          aria-hidden="true"
+          className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+          strokeWidth={1.75}
+        />
+      )}
+      <span>{label}</span>
     </span>
   );
 }

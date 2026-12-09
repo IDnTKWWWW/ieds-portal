@@ -11,6 +11,7 @@ import { toast } from "@/components/ui/ToastProvider";
 
 interface BlueprintVaultPanelProps {
   contractNumber: string;
+  cadAssetCode?: string | null;
   blueprints: BlueprintRecord[];
   selectedBlueprintId: string | null;
   onSelectBlueprint: (id: string) => void;
@@ -28,6 +29,7 @@ const BLUEPRINT_STATUS_LABELS: Record<BlueprintStatus, string> = {
 
 export function BlueprintVaultPanel({
   contractNumber,
+  cadAssetCode,
   blueprints,
   selectedBlueprintId,
   onSelectBlueprint,
@@ -66,16 +68,21 @@ export function BlueprintVaultPanel({
       aria-label="Classified blueprint vault"
       className="flex flex-col overflow-hidden rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] shadow-[var(--shadow-sm)]"
     >
+      {/* Band 1: Vault Header */}
       <div className="flex items-start justify-between gap-3 border-b border-[var(--hairline)] px-5 py-4">
         <div className="min-w-0">
-          <h2 className="text-[15px] font-medium text-[var(--text-primary)] truncate">
+          <h2 className="ieds-h2 text-[var(--text-primary)] truncate">
             Classified blueprint vault
           </h2>
           <p className="mt-0.5 text-xs text-[var(--text-secondary)] truncate">
             <span translate="no" className="font-mono-tabular">
               {contractNumber}
+            </span>
+            {" · "}
+            <span translate="no" className="font-mono-tabular">
+              {cadAssetCode ?? "CAD-AIR-01"}
             </span>{" "}
-            · CAD schematics
+            online
           </p>
         </div>
 
@@ -91,34 +98,36 @@ export function BlueprintVaultPanel({
         </Button>
       </div>
 
-      <div className="flex-1 p-5 space-y-5">
-        {selectedBlueprint ? (
-          <BlueprintSchematicPreview blueprint={selectedBlueprint} />
-        ) : (
-          <div className="rounded-[10px] border border-dashed border-[var(--hairline-strong)] bg-[var(--surface-page)] px-5 py-9 text-center">
-            <FileCode2
-              aria-hidden="true"
-              className="mx-auto h-6 w-6 text-[var(--text-muted)]"
-              strokeWidth={1.5}
-            />
-            <div className="mt-2.5 text-sm font-medium text-[var(--text-primary)]">
-              No blueprints registered yet
-            </div>
-            <p className="mt-1 text-xs text-[var(--text-secondary)] max-w-xs mx-auto leading-relaxed">
-              Register at least one classified CAD blueprint to bind ballistic
-              simulations and unlock BP2 design sign-off.
-            </p>
+      {/* Band 2: Flush Edge-to-Edge Calibrated Obsidian CAD Drafting Plate */}
+      {selectedBlueprint ? (
+        <BlueprintSchematicPreview blueprint={selectedBlueprint} flush />
+      ) : (
+        <div className="bg-[var(--surface-page)] px-5 py-9 text-center">
+          <FileCode2
+            aria-hidden="true"
+            className="mx-auto h-6 w-6 text-[var(--text-muted)]"
+            strokeWidth={1.5}
+          />
+          <div className="mt-2.5 text-sm font-medium text-[var(--text-primary)]">
+            No blueprints registered yet
           </div>
-        )}
+          <p className="mt-1 text-xs text-[var(--text-secondary)] max-w-xs mx-auto leading-relaxed">
+            Register at least one classified CAD blueprint to bind ballistic
+            simulations and unlock BP2 design sign-off.
+          </p>
+        </div>
+      )}
 
-        <div className="space-y-2.5">
-          <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
-            <span>Vault revisions</span>
-            <span className="font-mono-tabular">
-              {formatInteger(blueprints.length)}
-            </span>
-          </div>
+      {/* Band 3: Flush Hairline-Divided Revisions Ledger (Zero Nested Cards) */}
+      <div className="flex items-center justify-between border-y border-[var(--hairline)] bg-[var(--surface-page)]/70 px-5 py-2 text-xs font-medium text-[var(--text-muted)]">
+        <span>Vault revisions</span>
+        <span className="font-mono-tabular">
+          {formatInteger(blueprints.length)}
+        </span>
+      </div>
 
+      {blueprints.length > 0 && (
+        <ul className="divide-y divide-[var(--hairline)]">
           {blueprints.map((bp) => {
             const isSelected = bp.id === selectedBlueprint?.id;
             const statusTone =
@@ -129,22 +138,22 @@ export function BlueprintVaultPanel({
                   : "amber";
 
             return (
-              <div
+              <li
                 key={bp.id}
-                className={`rounded-[10px] border transition-colors ${
+                className={`transition-colors duration-150 ${
                   isSelected
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                    : "border-[var(--hairline)] bg-[var(--surface-card)] hover:bg-[var(--surface-page)]"
+                    ? "bg-[var(--accent-soft)]"
+                    : "bg-[var(--surface-card)] hover:bg-[var(--surface-page)]/70"
                 }`}
               >
                 <button
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => onSelectBlueprint(bp.id)}
-                  className="ieds-press w-full rounded-t-[10px] p-3.5 pb-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] cursor-pointer"
+                  className="ieds-press block w-full px-5 pt-3.5 pb-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] cursor-pointer"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-baseline gap-2 min-w-0">
                       <span
                         translate="no"
                         className="font-mono-tabular text-[13px] font-medium text-[var(--accent)]"
@@ -157,6 +166,11 @@ export function BlueprintVaultPanel({
                       >
                         · {bp.revision}
                       </span>
+                      {isSelected && (
+                        <span className="font-mono-tabular text-[11px] font-medium text-[var(--accent)]">
+                          · Active
+                        </span>
+                      )}
                     </div>
                     <StatusBadge
                       label={BLUEPRINT_STATUS_LABELS[bp.verification_status]}
@@ -181,11 +195,11 @@ export function BlueprintVaultPanel({
                   </div>
                 </button>
 
-                <div className="flex items-center justify-between gap-2 border-t border-[var(--hairline)] px-3.5 py-2">
+                <div className="flex items-center justify-between gap-2 px-5 pb-3 pt-0.5">
                   <span
                     translate="no"
                     title={`SHA-256: ${bp.sha256_checksum}`}
-                    className="inline-flex items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--text-muted)] truncate"
+                    className="inline-flex min-w-0 items-center gap-1.5 font-mono-tabular text-[11px] text-[var(--text-muted)] truncate"
                   >
                     <Fingerprint
                       aria-hidden="true"
@@ -199,7 +213,7 @@ export function BlueprintVaultPanel({
                     type="button"
                     onClick={() => handleCopyChecksum(bp)}
                     aria-label={`Copy SHA-256 checksum for ${bp.blueprint_code}`}
-                    className="ieds-press inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer shrink-0"
+                    className="ieds-press ieds-touch-target inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer shrink-0"
                   >
                     {copiedId === bp.id ? (
                       <>
@@ -222,11 +236,11 @@ export function BlueprintVaultPanel({
                     )}
                   </button>
                 </div>
-              </div>
+              </li>
             );
           })}
-        </div>
-      </div>
+        </ul>
+      )}
     </section>
   );
 }

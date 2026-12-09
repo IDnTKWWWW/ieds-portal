@@ -338,27 +338,28 @@ export function CommandSidebarContent({
                   <span className="truncate">{route.label}</span>
                 </span>
 
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {isOwner && (
-                    <span
-                      title="Primary module for your active role"
-                      aria-label="Primary module"
-                      className="h-1.5 w-1.5 rounded-full bg-[var(--status-pass-dark)]"
-                    />
-                  )}
-                  {indexLabel && (
-                    <span
-                      translate="no"
-                      className={`font-mono-tabular text-[11px] ${
-                        isActive
+                {indexLabel && (
+                  <span
+                    translate="no"
+                    title={
+                      isOwner
+                        ? "Primary module for your active role"
+                        : undefined
+                    }
+                    className={`shrink-0 font-mono-tabular text-[11px] ${
+                      isOwner
+                        ? "font-medium text-[var(--status-pass-dark)]"
+                        : isActive
                           ? "text-[var(--chrome-text-primary)]"
                           : "text-[var(--chrome-text-muted)]"
-                      }`}
-                    >
-                      {indexLabel}
-                    </span>
-                  )}
-                </span>
+                    }`}
+                  >
+                    {indexLabel}
+                    {isOwner && (
+                      <span className="sr-only"> (primary module)</span>
+                    )}
+                  </span>
+                )}
               </Link>
             );
           })}

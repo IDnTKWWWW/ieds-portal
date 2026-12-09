@@ -267,11 +267,11 @@ export function routeForContractStage(
   const encoded = encodeURIComponent(contractId);
   switch (stage) {
     case "BID_SUBMITTED":
-      return "/contracts";
+      return `/contracts?contract=${encoded}`;
     case "CONTRACT_AWARDED":
       return `/engineering?contract=${encoded}`;
     case "DESIGN_VERIFIED":
-      return "/manufacturing";
+      return `/manufacturing?contract=${encoded}`;
     case "FABRICATED":
       return `/qa-testing?contract=${encoded}`;
     case "AS9100_CERTIFIED":
@@ -287,11 +287,11 @@ export function routeForGateStep(
   const encoded = encodeURIComponent(contractId);
   switch (stepNumber) {
     case 1:
-      return "/contracts";
+      return `/contracts?contract=${encoded}`;
     case 2:
       return `/engineering?contract=${encoded}`;
     case 3:
-      return "/manufacturing";
+      return `/manufacturing?contract=${encoded}`;
     case 4:
       return `/qa-testing?contract=${encoded}`;
     case 5:

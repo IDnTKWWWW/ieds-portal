@@ -4,18 +4,24 @@ import { formatInteger } from "@/lib/format";
 
 export function BlueprintSchematicPreview({
   blueprint,
+  flush = false,
 }: {
   blueprint: BlueprintRecord;
+  flush?: boolean;
 }) {
   const isImageDataUrl =
     typeof blueprint.file_url === "string" &&
     (blueprint.file_url.startsWith("data:image/") ||
       blueprint.file_url.startsWith("blob:"));
 
+  const frameClass = flush
+    ? "bg-[var(--scope-bg)] text-[var(--chrome-text-primary)]"
+    : "overflow-hidden rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)] text-[var(--chrome-text-primary)]";
+
   if (isImageDataUrl && blueprint.file_url) {
     return (
-      <div className="overflow-hidden rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)]">
-        <div className="p-3">
+      <div className={frameClass}>
+        <div className="p-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={blueprint.file_url}
@@ -25,8 +31,10 @@ export function BlueprintSchematicPreview({
             className="h-40 w-full rounded-[6px] object-contain"
           />
         </div>
-        <div className="flex items-center justify-between border-t border-[var(--scope-hairline)] bg-[var(--scope-card)] px-3.5 py-2 font-mono-tabular text-[11px] text-[var(--chrome-text-secondary)]">
-          <span translate="no">{blueprint.blueprint_code}</span>
+        <div className="flex items-center justify-between border-t border-[var(--scope-hairline)] bg-[var(--scope-card)] px-5 py-2 font-mono-tabular text-[11px] ieds-dark-copy text-[var(--chrome-text-secondary)]">
+          <span translate="no" className="text-[var(--chrome-text-primary)]">
+            {blueprint.blueprint_code}
+          </span>
           <span>Uploaded image asset</span>
         </div>
       </div>
@@ -35,8 +43,8 @@ export function BlueprintSchematicPreview({
 
   // Precision Ink Dark orthographic CAD drafting plate
   return (
-    <div className="overflow-hidden rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)] text-[var(--chrome-text-primary)]">
-      <div className="px-3.5 pt-3 pb-2">
+    <div className={frameClass}>
+      <div className="px-5 pt-4 pb-3">
         <svg
           viewBox="0 0 380 120"
           className="h-32 w-full"
@@ -111,8 +119,8 @@ export function BlueprintSchematicPreview({
           <text
             x="187"
             y="14"
-            fill="#A3A9B8"
-            fontSize="9"
+            fill="#CBD5E1"
+            fontSize="10"
             fontFamily="var(--font-ibm-plex-mono), monospace"
             textAnchor="middle"
           >
@@ -174,11 +182,14 @@ export function BlueprintSchematicPreview({
       </div>
 
       {/* Drafting Title Block Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--scope-hairline)] bg-[var(--scope-card)] px-3.5 py-2 font-mono-tabular text-[11px] text-[var(--chrome-text-secondary)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--scope-hairline)] bg-[var(--scope-card)] px-5 py-2 font-mono-tabular text-[11px] ieds-dark-copy text-[var(--chrome-text-secondary)]">
         <span translate="no" className="text-[var(--chrome-text-primary)]">
           {blueprint.blueprint_code} · {blueprint.cad_format}
         </span>
-        <span translate="no" className="truncate text-[var(--chrome-text-muted)]">
+        <span
+          translate="no"
+          className="truncate text-[var(--chrome-text-muted)]"
+        >
           {blueprint.file_url ?? "Orthographic CAD projection"}
         </span>
       </div>

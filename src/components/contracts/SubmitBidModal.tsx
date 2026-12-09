@@ -7,6 +7,7 @@ import type {
   SecurityClassification,
   SubmitBidInput,
 } from "@/types/ieds";
+import { formatUsd } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import {
@@ -41,9 +42,25 @@ export function SubmitBidModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const errorId = "submit-bid-error";
+  const hasError = Boolean(error);
+
   const selectedPartner = partners.find(
     (p) => p.id === (partnerId || partners[0]?.id)
   );
+
+  const parsedValue = Number(valueUsd);
+  const parsedQty = Number(quantityUnits);
+  const valuePreview =
+    Number.isFinite(parsedValue) && parsedValue > 0
+      ? Number.isFinite(parsedQty) && parsedQty > 0
+        ? `${formatUsd(parsedValue)} · ${formatUsd(Math.round(parsedValue / parsedQty))}/unit`
+        : formatUsd(parsedValue)
+      : undefined;
+
+  function clearError() {
+    if (error) setError(null);
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -78,7 +95,7 @@ export function SubmitBidModal({
     <TacticalModal
       open={open}
       onClose={onClose}
-      badge="BP1 · Defense procurement"
+      badge="BP1 · Procurement"
       title="Submit new defense bid"
       subtitle="Creates a federal procurement contract record at the Bid submitted stage"
     >
@@ -94,10 +111,19 @@ export function SubmitBidModal({
               autoComplete="off"
               spellCheck={false}
               translate="no"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={contractNumber}
-              onChange={(e) => setContractNumber(e.target.value)}
+              onChange={(e) => {
+                setContractNumber(e.target.value);
+                clearError();
+              }}
               placeholder="W56HZV-26-C-0215…"
-              className={inputStyles({ mono: true, className: "uppercase" })}
+              className={inputStyles({
+                mono: true,
+                invalid: hasError,
+                className: "uppercase",
+              })}
             />
           </div>
 
@@ -107,7 +133,10 @@ export function SubmitBidModal({
               id="bid-partner"
               name="partner_id"
               value={partnerId || partners[0]?.id || ""}
-              onChange={(e) => setPartnerId(e.target.value)}
+              onChange={(e) => {
+                setPartnerId(e.target.value);
+                clearError();
+              }}
               className={selectStyles()}
             >
               {partners.map((p) => (
@@ -121,11 +150,11 @@ export function SubmitBidModal({
         </div>
 
         {selectedPartner && !selectedPartner.itar_verified && (
-          <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--status-warn)]">
+          <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]">
             <ShieldAlert
               aria-hidden="true"
-              className="h-4 w-4 shrink-0 mt-0.5"
-              strokeWidth={1.5}
+              className="h-4 w-4 shrink-0 mt-0.5 text-[var(--status-warn)]"
+              strokeWidth={1.6}
             />
             <span className="leading-relaxed">
               <strong className="font-medium text-[var(--text-primary)]">
@@ -146,16 +175,23 @@ export function SubmitBidModal({
             type="text"
             required
             autoComplete="off"
+            aria-invalid={hasError || undefined}
+            aria-describedby={hasError ? errorId : undefined}
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              clearError();
+            }}
             placeholder="e.g., 120mm Programmable Airburst Munition Assembly…"
-            className={inputStyles()}
+            className={inputStyles({ invalid: hasError })}
           />
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <FieldLabel htmlFor="bid-value">Contract value (USD)</FieldLabel>
+          <div className="sm:col-span-2">
+            <FieldLabel htmlFor="bid-value" hint={valuePreview}>
+              Contract value (USD)
+            </FieldLabel>
             <input
               id="bid-value"
               name="contract_value_usd"
@@ -165,9 +201,14 @@ export function SubmitBidModal({
               step={1}
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={valueUsd}
-              onChange={(e) => setValueUsd(e.target.value)}
-              className={inputStyles({ mono: true })}
+              onChange={(e) => {
+                setValueUsd(e.target.value);
+                clearError();
+              }}
+              className={inputStyles({ mono: true, invalid: hasError })}
             />
           </div>
 
@@ -182,12 +223,19 @@ export function SubmitBidModal({
               step={1}
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={quantityUnits}
-              onChange={(e) => setQuantityUnits(e.target.value)}
-              className={inputStyles({ mono: true })}
+              onChange={(e) => {
+                setQuantityUnits(e.target.value);
+                clearError();
+              }}
+              className={inputStyles({ mono: true, invalid: hasError })}
             />
           </div>
+        </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <FieldLabel htmlFor="bid-date">Target delivery</FieldLabel>
             <input
@@ -196,23 +244,27 @@ export function SubmitBidModal({
               type="date"
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={targetDate}
-              onChange={(e) => setTargetDate(e.target.value)}
-              className={inputStyles({ mono: true })}
+              onChange={(e) => {
+                setTargetDate(e.target.value);
+                clearError();
+              }}
+              className={inputStyles({ mono: true, invalid: hasError })}
             />
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
           <div>
             <FieldLabel htmlFor="bid-class">Security classification</FieldLabel>
             <select
               id="bid-class"
               name="classification"
               value={classification}
-              onChange={(e) =>
-                setClassification(e.target.value as SecurityClassification)
-              }
+              onChange={(e) => {
+                setClassification(e.target.value as SecurityClassification);
+                clearError();
+              }}
               className={selectStyles({ mono: true })}
             >
               <option value="CUI">CUI</option>
@@ -220,23 +272,28 @@ export function SubmitBidModal({
               <option value="TOP_SECRET">Top Secret</option>
             </select>
           </div>
-
-          <label className="flex h-9 items-center gap-2.5 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer select-none">
-            <input
-              type="checkbox"
-              name="itar_controlled"
-              checked={itarControlled}
-              onChange={(e) => setItarControlled(e.target.checked)}
-              className="h-4 w-4 rounded border-[var(--hairline-strong)] accent-[var(--accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-            />
-            <span>USML / ITAR controlled article</span>
-          </label>
         </div>
 
-        <FieldError message={error} />
+        <label className="flex min-h-10 sm:h-9 items-center gap-2.5 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer select-none focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/20">
+          <input
+            type="checkbox"
+            name="itar_controlled"
+            checked={itarControlled}
+            onChange={(e) => setItarControlled(e.target.checked)}
+            className="h-4 w-4 rounded border-[var(--hairline-strong)] accent-[var(--accent)] focus:outline-none"
+          />
+          <span>USML / ITAR controlled article</span>
+        </label>
+
+        <FieldError id={errorId} message={error} />
 
         <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
-          <Button variant="secondary" size="md" onClick={onClose}>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={submitting}
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button

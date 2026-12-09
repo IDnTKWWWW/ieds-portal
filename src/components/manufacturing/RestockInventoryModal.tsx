@@ -28,8 +28,17 @@ export function RestockInventoryModal({
 
   if (!item) return null;
 
-  const projectedBalance =
-    item.quantity_on_hand + (Number(addQuantity) > 0 ? Number(addQuantity) : 0);
+  const errorId = "restock-inventory-error";
+  const hasError = Boolean(error);
+
+  function clearError() {
+    if (error) setError(null);
+  }
+
+  const parsedAdd = Number(addQuantity);
+  const delta = Number.isFinite(parsedAdd) && parsedAdd > 0 ? parsedAdd : 0;
+  const projectedBalance = item.quantity_on_hand + delta;
+  const clearsReorderFloor = projectedBalance > item.reorder_level;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -56,7 +65,7 @@ export function RestockInventoryModal({
     <TacticalModal
       open={open}
       onClose={onClose}
-      badge={`BP3 · BOM restock (${item.sku})`}
+      badge={`BP3 · ${item.sku}`}
       title={`Restock ${item.item_name}`}
       subtitle={`Current stock ${formatInteger(item.quantity_on_hand)} ${item.unit_of_measure} · Reorder floor ${formatInteger(item.reorder_level)} ${item.unit_of_measure}`}
     >
@@ -75,9 +84,14 @@ export function RestockInventoryModal({
               step={1}
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={addQuantity}
-              onChange={(e) => setAddQuantity(e.target.value)}
-              className={inputStyles({ mono: true })}
+              onChange={(e) => {
+                setAddQuantity(e.target.value);
+                clearError();
+              }}
+              className={inputStyles({ mono: true, invalid: hasError })}
             />
           </div>
 
@@ -90,25 +104,52 @@ export function RestockInventoryModal({
               autoComplete="off"
               spellCheck={false}
               translate="no"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={lotNumber}
-              onChange={(e) => setLotNumber(e.target.value)}
+              onChange={(e) => {
+                setLotNumber(e.target.value);
+                clearError();
+              }}
               placeholder={`${item.lot_number}…`}
-              className={inputStyles({ mono: true, className: "uppercase" })}
+              className={inputStyles({
+                mono: true,
+                invalid: hasError,
+                className: "uppercase",
+              })}
             />
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-[10px] border border-[var(--status-pass-border)] bg-[var(--status-pass-bg)] px-4 py-3 text-xs text-[var(--status-pass)]">
-          <span className="font-medium">Projected stock balance</span>
-          <span className="font-mono-tabular text-sm font-medium text-[var(--text-primary)]">
-            {formatInteger(projectedBalance)} {item.unit_of_measure}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] px-4 py-3 text-xs">
+          <span className="font-medium text-[var(--text-secondary)]">
+            Projected stock balance
           </span>
+          <div className="flex items-baseline gap-2 font-mono-tabular">
+            <span className="text-[var(--text-muted)]">
+              {formatInteger(item.quantity_on_hand)} →
+            </span>
+            <span
+              className={`text-sm font-medium ${
+                clearsReorderFloor
+                  ? "text-[var(--status-pass)]"
+                  : "text-[var(--status-warn)]"
+              }`}
+            >
+              {formatInteger(projectedBalance)} {item.unit_of_measure}
+            </span>
+          </div>
         </div>
 
-        <FieldError message={error} />
+        <FieldError id={errorId} message={error} />
 
         <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
-          <Button variant="secondary" size="md" onClick={onClose}>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={submitting}
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button

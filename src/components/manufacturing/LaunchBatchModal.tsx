@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Play, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Play, Plus, Trash2 } from "lucide-react";
 import type {
   EquipmentAssetRecord,
   InventoryItemRecord,
@@ -69,6 +69,13 @@ export function LaunchBatchModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const errorId = "launch-batch-error";
+  const hasError = Boolean(error);
+
+  function clearError() {
+    if (error) setError(null);
+  }
+
   const selectedContract =
     contracts.find((c) => c.contract.id === contractId) ?? contracts[0] ?? null;
 
@@ -82,6 +89,7 @@ export function LaunchBatchModal({
     : allOnlineAssets[0]?.id ?? "";
 
   function addBomLine() {
+    clearError();
     const nextItem =
       inventory.find(
         (inv) => !bomLines.some((line) => line.inventory_item_id === inv.id)
@@ -102,12 +110,14 @@ export function LaunchBatchModal({
       Pick<BomLineDraft, "inventory_item_id" | "quantity_allocated">
     >
   ) {
+    clearError();
     setBomLines((prev) =>
       prev.map((l) => (l.id === lineId ? { ...l, ...patch } : l))
     );
   }
 
   function removeBomLine(lineId: number) {
+    clearError();
     setBomLines((prev) => prev.filter((l) => l.id !== lineId));
   }
 
@@ -159,12 +169,19 @@ export function LaunchBatchModal({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {contracts.length === 0 ? (
-          <div className="rounded-[10px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] p-4 text-xs text-[var(--status-warn)]">
-            No contracts are currently at{" "}
-            <strong className="font-medium text-[var(--text-primary)]">
-              Design verified
-            </strong>
-            . Sign off a contract in BP2 Weapons R&amp;D first.
+          <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] p-3.5 text-xs text-[var(--text-secondary)]">
+            <AlertTriangle
+              aria-hidden="true"
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]"
+              strokeWidth={1.6}
+            />
+            <span className="leading-relaxed">
+              No contracts are currently at{" "}
+              <strong className="font-medium text-[var(--text-primary)]">
+                Design verified
+              </strong>
+              . Sign off a contract in BP2 Weapons R&amp;D first.
+            </span>
           </div>
         ) : (
           <>
@@ -178,6 +195,7 @@ export function LaunchBatchModal({
                   name="contract_id"
                   value={selectedContract?.contract.id ?? ""}
                   onChange={(e) => {
+                    clearError();
                     const nextId = e.target.value;
                     setContractId(nextId);
                     const found = contracts.find(
@@ -204,7 +222,10 @@ export function LaunchBatchModal({
                   id="batch-blueprint"
                   name="blueprint_id"
                   value={effectiveBlueprintId}
-                  onChange={(e) => setBlueprintId(e.target.value)}
+                  onChange={(e) => {
+                    clearError();
+                    setBlueprintId(e.target.value);
+                  }}
                   className={selectStyles({ mono: true })}
                 >
                   {(selectedContract?.verified_blueprints ?? []).map((bp) => (
@@ -225,7 +246,10 @@ export function LaunchBatchModal({
                   id="batch-equipment"
                   name="equipment_asset_id"
                   value={effectiveEquipmentId}
-                  onChange={(e) => setEquipmentId(e.target.value)}
+                  onChange={(e) => {
+                    clearError();
+                    setEquipmentId(e.target.value);
+                  }}
                   className={selectStyles({ mono: true })}
                 >
                   {allOnlineAssets.length === 0 ? (
@@ -253,16 +277,21 @@ export function LaunchBatchModal({
                   step={1}
                   required
                   autoComplete="off"
+                  aria-invalid={hasError || undefined}
+                  aria-describedby={hasError ? errorId : undefined}
                   value={targetQuantity}
-                  onChange={(e) => setTargetQuantity(e.target.value)}
-                  className={inputStyles({ mono: true })}
+                  onChange={(e) => {
+                    clearError();
+                    setTargetQuantity(e.target.value);
+                  }}
+                  className={inputStyles({ mono: true, invalid: hasError })}
                 />
               </div>
             </div>
 
-            {/* Multi-Item BOM Allocation Section */}
-            <div className="rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-page)] p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Flat Hairline-Divided BOM Allocation Sheet (Zero Nested Line Cards) */}
+            <div className="overflow-hidden rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-card)] divide-y divide-[var(--hairline)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--surface-page)]/70 px-4 py-3">
                 <div>
                   <div className="text-[13px] font-medium text-[var(--text-primary)]">
                     Ordnance BOM material allocations
@@ -282,7 +311,7 @@ export function LaunchBatchModal({
                 </Button>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="divide-y divide-[var(--hairline)]">
                 {bomLines.map((line, idx) => {
                   const inv = inventory.find(
                     (i) => i.id === line.inventory_item_id
@@ -294,14 +323,7 @@ export function LaunchBatchModal({
                     qtyNum > inv.quantity_on_hand;
 
                   return (
-                    <div
-                      key={line.id}
-                      className={`rounded-[10px] border p-2.5 bg-[var(--surface-card)] ${
-                        exceeds
-                          ? "border-[var(--status-fail-border)] bg-[var(--status-fail-bg)]/50"
-                          : "border-[var(--hairline)]"
-                      }`}
-                    >
+                    <div key={line.id} className="px-4 py-3">
                       <div className="grid grid-cols-12 gap-2 items-center">
                         <div className="col-span-7">
                           <select
@@ -313,9 +335,7 @@ export function LaunchBatchModal({
                                 inventory_item_id: e.target.value,
                               })
                             }
-                            className={selectStyles({
-                              className: "h-8 text-xs",
-                            })}
+                            className={selectStyles({ className: "h-9 sm:h-8" })}
                           >
                             {inventory.map((item) => (
                               <option key={item.id} value={item.id}>
@@ -337,6 +357,8 @@ export function LaunchBatchModal({
                             step={1}
                             required
                             autoComplete="off"
+                            aria-invalid={exceeds || hasError || undefined}
+                            aria-describedby={hasError ? errorId : undefined}
                             value={line.quantity_allocated}
                             onChange={(e) =>
                               updateBomLine(line.id, {
@@ -345,8 +367,8 @@ export function LaunchBatchModal({
                             }
                             className={inputStyles({
                               mono: true,
-                              invalid: exceeds,
-                              className: "h-8 px-2 text-right text-xs",
+                              invalid: exceeds || hasError,
+                              className: "h-9 sm:h-8 px-2 text-right",
                             })}
                           />
                           <span className="shrink-0 font-mono-tabular text-xs text-[var(--text-muted)]">
@@ -360,7 +382,7 @@ export function LaunchBatchModal({
                               type="button"
                               onClick={() => removeBomLine(line.id)}
                               aria-label="Remove BOM line"
-                              className="ieds-press inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--status-fail-bg)] hover:text-[var(--status-fail)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                              className="ieds-press ieds-touch-target inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--status-fail-bg)] hover:text-[var(--status-fail)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                             >
                               <Trash2
                                 aria-hidden="true"
@@ -388,10 +410,15 @@ export function LaunchBatchModal({
           </>
         )}
 
-        <FieldError message={error} />
+        <FieldError id={errorId} message={error} />
 
         <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
-          <Button variant="secondary" size="md" onClick={onClose}>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={submitting}
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button

@@ -37,10 +37,10 @@ export default function GlobalError({
                 Infinitech · IEDS
               </span>
             </div>
-            <span className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--status-fail-border)] bg-[var(--status-fail-bg)] px-2 py-0.5 text-xs font-medium text-[var(--status-fail)]">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-fail)]">
               <AlertTriangle
                 aria-hidden="true"
-                className="h-3.5 w-3.5"
+                className="h-3.5 w-3.5 shrink-0"
                 strokeWidth={1.6}
               />
               Session fault

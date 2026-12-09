@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -15,7 +15,7 @@ import {
 import { ClassificationBanner } from "@/components/layout/ClassificationBanner";
 import { useAuth } from "@/context/AuthContext";
 import { getDemoPinHint } from "@/lib/ieds-service";
-import { ROLE_METADATA } from "@/lib/rbac";
+import { PORTAL_ROUTES, ROLE_METADATA } from "@/lib/rbac";
 import type { ClearanceLevel, UserRole } from "@/types/ieds";
 import { InfinitechMark } from "@/components/ui/InfinitechMark";
 import { Button } from "@/components/ui/Button";
@@ -35,8 +35,16 @@ function formatClearance(level: ClearanceLevel): string {
   }
 }
 
+function stageBadgeForRole(role: UserRole): string {
+  if (role === "ADMIN") return "All gates";
+  const primaryRoute = ROLE_METADATA[role].primaryRoute;
+  const route = PORTAL_ROUTES.find((r) => r.path === primaryRoute);
+  return route?.bpCode ?? "Overview";
+}
+
 export default function LoginPage() {
   const router = useRouter();
+  const errorId = useId();
   const {
     user,
     demoUsers,
@@ -97,6 +105,8 @@ export default function LoginPage() {
     }
   }
 
+  const hasError = Boolean(errorMsg);
+
   return (
     <div className="min-h-screen flex flex-col bg-[var(--surface-page)] text-[var(--text-primary)]">
       <ClassificationBanner />
@@ -117,17 +127,17 @@ export default function LoginPage() {
                 >
                   Infinitech
                 </div>
-                <div className="mt-0.5 text-[13px] leading-tight text-[var(--chrome-text-secondary)]">
+                <div className="mt-0.5 text-xs leading-tight text-[var(--chrome-text-secondary)]">
                   Military Division
                 </div>
               </div>
             </div>
 
             <div className="mt-10">
-              <h1 className="text-[26px] sm:text-[30px] font-medium leading-[1.15] tracking-[-0.015em] text-[var(--chrome-text-primary)] [text-wrap:balance]">
+              <h1 className="ieds-h1 sm:text-[1.875rem] text-[var(--chrome-text-primary)]">
                 Infinitech Enterprise Defense Suite
               </h1>
-              <p className="mt-3 text-sm leading-relaxed text-[var(--chrome-text-secondary)]">
+              <p className="mt-3 text-sm ieds-dark-copy text-[var(--chrome-text-secondary)]">
                 Stage-gated federal contracting, classified CAD engineering,
                 5-axis CNC fabrication, AS9100 live-fire quality assurance, and
                 ITAR export dispatch.
@@ -153,7 +163,7 @@ export default function LoginPage() {
                       width="28.5"
                       height="20.5"
                       rx="3.5"
-                      stroke="#7A8296"
+                      stroke="#8C95AA"
                       strokeWidth="1.25"
                       fill="#161B26"
                     />
@@ -210,7 +220,7 @@ export default function LoginPage() {
                     <div className="text-[13px] font-medium text-[var(--chrome-text-primary)]">
                       CAC / PIV hardware boundary
                     </div>
-                    <div className="text-xs text-[var(--chrome-text-muted)]">
+                    <div className="text-xs ieds-dark-copy text-[var(--chrome-text-muted)]">
                       Mutual PKI certificate validation
                     </div>
                   </div>
@@ -223,7 +233,7 @@ export default function LoginPage() {
                 </span>
               </div>
 
-              <dl className="divide-y divide-[var(--chrome-hairline)] text-xs">
+              <dl className="divide-y divide-[var(--chrome-hairline)] text-xs ieds-dark-copy">
                 <div className="flex items-center justify-between gap-4 py-2.5">
                   <dt className="text-[var(--chrome-text-muted)]">
                     Cryptographic module
@@ -256,7 +266,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <p className="mt-10 max-w-md border-t border-[var(--chrome-hairline)] pt-4 text-xs leading-relaxed text-[var(--chrome-text-muted)]">
+          <p className="mt-10 max-w-md border-t border-[var(--chrome-hairline)] pt-4 text-xs ieds-dark-copy text-[var(--chrome-text-muted)]">
             DoD authorized access only. All CAC/PIV sessions, stage-gate
             approvals, and ITAR export actions are recorded in the immutable
             SHA-256 audit chain.
@@ -268,18 +278,14 @@ export default function LoginPage() {
           <div className="w-full max-w-[440px]">
             <div className="flex items-baseline justify-between gap-3 pb-5 border-b border-[var(--hairline)]">
               <div>
-                <h2 className="text-[22px] font-medium leading-tight text-[var(--text-primary)]">
+                <h2 className="text-[1.375rem] font-medium leading-tight tracking-[-0.015em] text-[var(--text-primary)]">
                   Sign in with CAC / PIV
                 </h2>
-                <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                <p className="mt-1 text-sm text-[var(--text-secondary)]">
                   Enter your smart-card badge identifier and hardware PIN
                 </p>
               </div>
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--status-pass)]">
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-[var(--status-pass-dot)]"
-                />
+              <span className="shrink-0 font-mono-tabular text-xs text-[var(--text-secondary)]">
                 Reader ready
               </span>
             </div>
@@ -301,11 +307,17 @@ export default function LoginPage() {
                     spellCheck={false}
                     autoComplete="username"
                     translate="no"
+                    aria-invalid={hasError || undefined}
+                    aria-describedby={hasError ? errorId : undefined}
                     value={badgeId}
-                    onChange={(e) => setBadgeId(e.target.value)}
+                    onChange={(e) => {
+                      setBadgeId(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
                     placeholder="CAC-DIR-001…"
                     className={inputStyles({
                       mono: true,
+                      invalid: hasError,
                       className: "h-10 pl-9 uppercase",
                     })}
                   />
@@ -339,12 +351,18 @@ export default function LoginPage() {
                     inputMode="numeric"
                     required
                     autoComplete="current-password"
+                    aria-invalid={hasError || undefined}
+                    aria-describedby={hasError ? errorId : undefined}
                     value={pin}
-                    onChange={(e) => setPin(e.target.value)}
+                    onChange={(e) => {
+                      setPin(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
                     placeholder="Enter 4-digit PIN…"
                     className={inputStyles({
                       mono: true,
-                      className: "h-10 pl-9 pr-10",
+                      invalid: hasError,
+                      className: "h-10 pl-9 pr-11",
                     })}
                   />
                   <button
@@ -352,7 +370,7 @@ export default function LoginPage() {
                     onClick={() => setShowPin((prev) => !prev)}
                     aria-label={showPin ? "Hide PIN" : "Show PIN"}
                     aria-pressed={showPin}
-                    className="ieds-press absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                    className="ieds-press ieds-touch-target absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                   >
                     {showPin ? (
                       <EyeOff
@@ -371,7 +389,7 @@ export default function LoginPage() {
                 </div>
               </div>
 
-              <FieldError message={errorMsg} />
+              <FieldError id={errorId} message={errorMsg} />
 
               <Button
                 type="submit"
@@ -398,14 +416,14 @@ export default function LoginPage() {
               </Button>
             </form>
 
-            {/* Smooth Expandable Quick Demo Role Switcher */}
-            <div className="mt-7 rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] overflow-hidden">
+            {/* Flat Hairline-Ruled Quick Demo Role Switcher */}
+            <div className="mt-7 overflow-hidden rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-card)]">
               <button
                 type="button"
                 onClick={() => setSwitcherOpen((prev) => !prev)}
                 aria-expanded={switcherOpen}
                 aria-controls="demo-role-grid"
-                className="ieds-press flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] cursor-pointer"
+                className="ieds-press flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-page)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <Users
@@ -438,16 +456,24 @@ export default function LoginPage() {
                 className="ieds-accordion"
               >
                 <div>
-                  <div className="border-t border-[var(--hairline)] bg-[var(--surface-card)] p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {demoUsers.map((demoUser) => {
+                  <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-[var(--hairline)] divide-y divide-[var(--hairline)] sm:divide-y-0">
+                    {demoUsers.map((demoUser, idx) => {
                       const meta = ROLE_METADATA[demoUser.role];
+                      const stageTag = stageBadgeForRole(demoUser.role);
+                      const isRightCol = idx % 2 === 1;
+                      const isFirstRow = idx < 2;
+
                       return (
                         <button
                           key={demoUser.badge_id}
                           type="button"
                           disabled={isAuthenticating}
                           onClick={() => handleQuickSwitch(demoUser.role)}
-                          className="ieds-press group flex flex-col justify-between rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-page)] p-3 text-left hover:border-[var(--accent-border)] hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50 cursor-pointer"
+                          className={`ieds-press group flex flex-col justify-between px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-page)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] disabled:opacity-50 cursor-pointer ${
+                            isRightCol ? "sm:border-l sm:border-[var(--hairline)]" : ""
+                          } ${
+                            !isFirstRow ? "sm:border-t sm:border-[var(--hairline)]" : ""
+                          }`}
                         >
                           <div className="flex items-center justify-between gap-2 w-full">
                             <span
@@ -456,15 +482,23 @@ export default function LoginPage() {
                             >
                               {demoUser.badge_id}
                             </span>
-                            <span className="font-mono-tabular text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-                              {formatClearance(demoUser.clearance_level)}
+                            <span
+                              translate="no"
+                              className="rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-page)] px-1.5 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--text-secondary)] whitespace-nowrap"
+                            >
+                              {stageTag}
                             </span>
                           </div>
                           <div className="mt-1.5 text-[13px] font-medium text-[var(--text-primary)]">
                             {meta.label}
                           </div>
-                          <div className="mt-0.5 text-xs text-[var(--text-secondary)] truncate">
-                            {demoUser.full_name}
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                            <span className="truncate">
+                              {demoUser.full_name}
+                            </span>
+                            <span className="shrink-0 font-mono-tabular text-[11px] whitespace-nowrap">
+                              {formatClearance(demoUser.clearance_level)}
+                            </span>
                           </div>
                         </button>
                       );

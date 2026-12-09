@@ -49,6 +49,13 @@ export function UploadBlueprintModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const errorId = "upload-blueprint-error";
+  const hasError = Boolean(error);
+
+  function clearError() {
+    if (error) setError(null);
+  }
+
   const livePreviewChecksum = useMemo(() => {
     const seed =
       filePayloadForHash ||
@@ -59,6 +66,7 @@ export function UploadBlueprintModal({
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    clearError();
     setFileName(file.name);
 
     const isSmallImage =
@@ -117,7 +125,7 @@ export function UploadBlueprintModal({
     <TacticalModal
       open={open}
       onClose={onClose}
-      badge={`BP2 · Classified CAD vault (${contractNumber})`}
+      badge={`BP2 · ${contractNumber}`}
       title="Upload classified blueprint"
       subtitle="Registers a versioned schematic with automatic FIPS 180-4 SHA-256 integrity hashing"
     >
@@ -133,9 +141,18 @@ export function UploadBlueprintModal({
               autoComplete="off"
               spellCheck={false}
               translate="no"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={blueprintCode}
-              onChange={(e) => setBlueprintCode(e.target.value)}
-              className={inputStyles({ mono: true, className: "uppercase" })}
+              onChange={(e) => {
+                setBlueprintCode(e.target.value);
+                clearError();
+              }}
+              className={inputStyles({
+                mono: true,
+                invalid: hasError,
+                className: "uppercase",
+              })}
             />
           </div>
 
@@ -149,10 +166,19 @@ export function UploadBlueprintModal({
               autoComplete="off"
               spellCheck={false}
               translate="no"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={revision}
-              onChange={(e) => setRevision(e.target.value)}
+              onChange={(e) => {
+                setRevision(e.target.value);
+                clearError();
+              }}
               placeholder="REV-1.0…"
-              className={inputStyles({ mono: true, className: "uppercase" })}
+              className={inputStyles({
+                mono: true,
+                invalid: hasError,
+                className: "uppercase",
+              })}
             />
           </div>
         </div>
@@ -165,10 +191,15 @@ export function UploadBlueprintModal({
             type="text"
             required
             autoComplete="off"
+            aria-invalid={hasError || undefined}
+            aria-describedby={hasError ? errorId : undefined}
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              clearError();
+            }}
             placeholder="e.g., Sub-Caliber Fin-Stabilized Test Projectile…"
-            className={inputStyles()}
+            className={inputStyles({ invalid: hasError })}
           />
         </div>
 
@@ -179,11 +210,12 @@ export function UploadBlueprintModal({
               id="bp-format"
               name="cad_format"
               value={cadFormat}
-              onChange={(e) =>
+              onChange={(e) => {
                 setCadFormat(
                   e.target.value as "STEP_AP242" | "IGES" | "SOLIDWORKS_ASM"
-                )
-              }
+                );
+                clearError();
+              }}
               className={selectStyles({ mono: true })}
             >
               <option value="STEP_AP242">STEP_AP242</option>
@@ -204,9 +236,14 @@ export function UploadBlueprintModal({
               step={0.1}
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={caliberMm}
-              onChange={(e) => setCaliberMm(e.target.value)}
-              className={inputStyles({ mono: true })}
+              onChange={(e) => {
+                setCaliberMm(e.target.value);
+                clearError();
+              }}
+              className={inputStyles({ mono: true, invalid: hasError })}
             />
           </div>
 
@@ -222,9 +259,14 @@ export function UploadBlueprintModal({
               step={1}
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={massGrams}
-              onChange={(e) => setMassGrams(e.target.value)}
-              className={inputStyles({ mono: true })}
+              onChange={(e) => {
+                setMassGrams(e.target.value);
+                clearError();
+              }}
+              className={inputStyles({ mono: true, invalid: hasError })}
             />
           </div>
         </div>
@@ -237,9 +279,14 @@ export function UploadBlueprintModal({
             type="text"
             required
             autoComplete="off"
+            aria-invalid={hasError || undefined}
+            aria-describedby={hasError ? errorId : undefined}
             value={materialSpec}
-            onChange={(e) => setMaterialSpec(e.target.value)}
-            className={inputStyles()}
+            onChange={(e) => {
+              setMaterialSpec(e.target.value);
+              clearError();
+            }}
+            className={inputStyles({ invalid: hasError })}
           />
         </div>
 
@@ -263,7 +310,7 @@ export function UploadBlueprintModal({
               type="file"
               accept="image/*,.pdf,.step,.stp,.iges,.igs,.sldasm"
               onChange={handleFileChange}
-              className="text-xs text-[var(--text-secondary)] file:mr-2.5 file:rounded-[6px] file:border file:border-[var(--hairline-strong)] file:bg-[var(--surface-card)] file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-[var(--text-primary)] hover:file:bg-[var(--surface-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              className="min-w-0 max-w-full text-xs text-[var(--text-secondary)] file:mr-2.5 file:rounded-[6px] file:border file:border-[var(--hairline-strong)] file:bg-[var(--surface-card)] file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-[var(--text-primary)] hover:file:bg-[var(--surface-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             />
           </div>
           <p className="mt-1.5 text-xs text-[var(--text-muted)]">
@@ -273,28 +320,33 @@ export function UploadBlueprintModal({
           </p>
         </div>
 
-        {/* Live SHA-256 Digest Preview */}
-        <div className="rounded-[10px] border border-[var(--status-pass-border)] bg-[var(--status-pass-bg)] px-3.5 py-2.5 text-xs text-[var(--status-pass)]">
-          <div className="flex items-center gap-1.5 font-medium">
+        {/* Live SHA-256 Digest Preview (Calm Hairline Strip + Unboxed Icon) */}
+        <div className="rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
             <ShieldCheck
               aria-hidden="true"
-              className="h-4 w-4 shrink-0"
-              strokeWidth={1.5}
+              className="h-4 w-4 shrink-0 text-[var(--status-pass)]"
+              strokeWidth={1.6}
             />
             Computed SHA-256 digest preview
           </div>
           <div
             translate="no"
-            className="mt-1 break-all font-mono-tabular text-[11px] text-[var(--text-primary)]"
+            className="mt-1 break-all font-mono-tabular text-[11px] text-[var(--text-secondary)]"
           >
             {livePreviewChecksum}
           </div>
         </div>
 
-        <FieldError message={error} />
+        <FieldError id={errorId} message={error} />
 
         <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
-          <Button variant="secondary" size="md" onClick={onClose}>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={submitting}
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button

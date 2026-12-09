@@ -1,83 +1,82 @@
 import React from "react";
-import { Check } from "lucide-react";
+import Link from "next/link";
 import type { ContractStage } from "@/types/ieds";
-import { mapStageToFiveSteps } from "@/lib/rbac";
+import { mapStageToFiveSteps, routeForGateStep } from "@/lib/rbac";
 
 export function PipelineStepper({
   stage,
+  contractId,
   hasItarHold = false,
 }: {
   stage: ContractStage;
+  contractId?: string;
   hasItarHold?: boolean;
 }) {
   const steps = mapStageToFiveSteps(stage);
+  const completedCount = steps.filter((s) => s.state === "completed").length;
+  const activeStep = steps.find((s) => s.state === "in_progress");
+
+  const srSummary = activeStep
+    ? `${completedCount} of 5 gates cleared; active gate ${activeStep.bpCode} ${activeStep.label}${hasItarHold ? " (ITAR hold)" : ""}`
+    : "All 5 gates cleared and sealed";
 
   return (
-    <div
-      className="flex items-center min-w-[232px]"
-      aria-label={`Pipeline progress: ${stage.replaceAll("_", " ").toLowerCase()}`}
-    >
-      {steps.map((step, idx) => {
-        const isLast = idx === steps.length - 1;
-        const isHoldStep = hasItarHold && step.state === "in_progress";
+    <div className="relative min-w-[216px]">
+      <span className="sr-only">{srSummary}</span>
+      <ol className="grid grid-cols-5 gap-1.5" aria-hidden={false}>
+        {steps.map((step) => {
+          const isCompleted = step.state === "completed";
+          const isActive = step.state === "in_progress";
+          const isHoldStep = hasItarHold && isActive;
+          const isNavigable = Boolean(contractId) && (isCompleted || isActive);
 
-        const circleClasses =
-          step.state === "completed"
-            ? "bg-[var(--status-pass-dot)] border-[var(--status-pass-dot)] text-white"
+          const barClass = isCompleted
+            ? "bg-[var(--status-pass-dot)]"
             : isHoldStep
-              ? "bg-[var(--status-fail-bg)] border-[var(--status-fail-dot)] text-[var(--status-fail)]"
-              : step.state === "in_progress"
-                ? "bg-[var(--status-warn-bg)] border-[var(--status-warn-dot)] text-[var(--status-warn)]"
-                : "bg-[var(--surface-page)] border-[var(--hairline-strong)] text-[var(--text-muted)]";
+              ? "bg-[var(--status-fail-dot)]"
+              : isActive
+                ? "bg-[var(--accent)]"
+                : "bg-[var(--hairline-strong)]";
 
-        const lineClasses =
-          step.state === "completed"
-            ? "bg-[var(--status-pass-dot)]/75"
-            : "bg-[var(--hairline-strong)]";
-
-        const labelClasses =
-          step.state === "completed"
+          const labelClass = isCompleted
             ? "text-[var(--text-secondary)]"
             : isHoldStep
               ? "text-[var(--status-fail)] font-medium"
-              : step.state === "in_progress"
-                ? "text-[var(--text-primary)] font-medium"
+              : isActive
+                ? "text-[var(--accent)] font-medium"
                 : "text-[var(--text-muted)]";
 
-        return (
-          <React.Fragment key={step.bpCode}>
-            <div
-              className="flex flex-col items-center gap-1 shrink-0"
-              title={`${step.bpCode} · ${step.label} (${step.state.replace("_", " ")})`}
-            >
-              <div
-                className={`flex h-[18px] w-[18px] items-center justify-center rounded-full border text-[10px] font-mono-tabular font-medium transition-colors ${circleClasses}`}
-              >
-                {step.state === "completed" ? (
-                  <Check
-                    aria-hidden="true"
-                    className="h-2.5 w-2.5 stroke-[2.5]"
-                  />
-                ) : (
-                  step.stepNumber
-                )}
-              </div>
+          const inner = (
+            <span className="flex flex-col gap-1.5">
               <span
-                className={`text-[11px] leading-none whitespace-nowrap ${labelClasses}`}
+                aria-hidden="true"
+                className={`block h-[3px] w-full rounded-full transition-colors ${barClass}`}
+              />
+              <span
+                className={`block text-center text-[11px] leading-none whitespace-nowrap ${labelClass}`}
               >
                 {step.shortLabel}
               </span>
-            </div>
+            </span>
+          );
 
-            {!isLast && (
-              <div
-                aria-hidden="true"
-                className={`h-[1.5px] flex-1 mx-1.5 -mt-3.5 rounded-full ${lineClasses}`}
-              />
-            )}
-          </React.Fragment>
-        );
-      })}
+          return (
+            <li key={step.bpCode} className="min-w-0">
+              {isNavigable && contractId ? (
+                <Link
+                  href={routeForGateStep(step.stepNumber, contractId)}
+                  aria-label={`Open ${step.bpCode} ${step.label} (${isCompleted ? "cleared" : isHoldStep ? "ITAR hold" : "active"})`}
+                  className="block rounded-[4px] py-1 -my-1 px-0.5 transition-colors hover:bg-[var(--surface-raised)]/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  {inner}
+                </Link>
+              ) : (
+                <span className="block py-1 -my-1 px-0.5">{inner}</span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }

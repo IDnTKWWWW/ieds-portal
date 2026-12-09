@@ -34,6 +34,13 @@ export function RegisterPartnerModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const errorId = "register-partner-error";
+  const hasError = Boolean(error);
+
+  function clearError() {
+    if (error) setError(null);
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -81,10 +88,15 @@ export function RegisterPartnerModal({
               type="text"
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={orgName}
-              onChange={(e) => setOrgName(e.target.value)}
+              onChange={(e) => {
+                setOrgName(e.target.value);
+                clearError();
+              }}
               placeholder="e.g., Raytheon Missiles & Defense…"
-              className={inputStyles()}
+              className={inputStyles({ invalid: hasError })}
             />
           </div>
 
@@ -99,10 +111,19 @@ export function RegisterPartnerModal({
               autoComplete="off"
               spellCheck={false}
               translate="no"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={cageCode}
-              onChange={(e) => setCageCode(e.target.value)}
+              onChange={(e) => {
+                setCageCode(e.target.value);
+                clearError();
+              }}
               placeholder="49956…"
-              className={inputStyles({ mono: true, className: "uppercase" })}
+              className={inputStyles({
+                mono: true,
+                invalid: hasError,
+                className: "uppercase",
+              })}
             />
           </div>
         </div>
@@ -114,7 +135,10 @@ export function RegisterPartnerModal({
               id="prt-type"
               name="partner_type"
               value={partnerType}
-              onChange={(e) => setPartnerType(e.target.value as PartnerType)}
+              onChange={(e) => {
+                setPartnerType(e.target.value as PartnerType);
+                clearError();
+              }}
               className={selectStyles()}
             >
               <option value="US_ARMED_FORCES">US Armed Forces</option>
@@ -135,10 +159,19 @@ export function RegisterPartnerModal({
               autoComplete="off"
               spellCheck={false}
               translate="no"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={ddtcCode}
-              onChange={(e) => setDdtcCode(e.target.value)}
+              onChange={(e) => {
+                setDdtcCode(e.target.value);
+                clearError();
+              }}
               placeholder="M-20410-RTN…"
-              className={inputStyles({ mono: true, className: "uppercase" })}
+              className={inputStyles({
+                mono: true,
+                invalid: hasError,
+                className: "uppercase",
+              })}
             />
           </div>
 
@@ -152,10 +185,19 @@ export function RegisterPartnerModal({
               autoComplete="off"
               spellCheck={false}
               translate="no"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={countryCode}
-              onChange={(e) => setCountryCode(e.target.value)}
+              onChange={(e) => {
+                setCountryCode(e.target.value);
+                clearError();
+              }}
               placeholder="US…"
-              className={inputStyles({ mono: true, className: "uppercase" })}
+              className={inputStyles({
+                mono: true,
+                invalid: hasError,
+                className: "uppercase",
+              })}
             />
           </div>
         </div>
@@ -169,10 +211,15 @@ export function RegisterPartnerModal({
               type="text"
               required
               autoComplete="off"
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={contactOfficer}
-              onChange={(e) => setContactOfficer(e.target.value)}
+              onChange={(e) => {
+                setContactOfficer(e.target.value);
+                clearError();
+              }}
               placeholder="Col. J. Ramirez…"
-              className={inputStyles()}
+              className={inputStyles({ invalid: hasError })}
             />
           </div>
 
@@ -182,21 +229,32 @@ export function RegisterPartnerModal({
               id="prt-email"
               name="contact_email"
               type="email"
+              inputMode="email"
               required
               autoComplete="off"
               spellCheck={false}
+              aria-invalid={hasError || undefined}
+              aria-describedby={hasError ? errorId : undefined}
               value={contactEmail}
-              onChange={(e) => setContactEmail(e.target.value)}
+              onChange={(e) => {
+                setContactEmail(e.target.value);
+                clearError();
+              }}
               placeholder="j.ramirez@defense-prime.us…"
-              className={inputStyles()}
+              className={inputStyles({ invalid: hasError })}
             />
           </div>
         </div>
 
-        <FieldError message={error} />
+        <FieldError id={errorId} message={error} />
 
         <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
-          <Button variant="secondary" size="md" onClick={onClose}>
+          <Button
+            variant="secondary"
+            size="md"
+            disabled={submitting}
+            onClick={onClose}
+          >
             Cancel
           </Button>
           <Button

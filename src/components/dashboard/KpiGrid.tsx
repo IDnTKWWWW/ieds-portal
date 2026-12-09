@@ -1,4 +1,6 @@
 import React from "react";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import type { DashboardMetrics } from "@/types/ieds";
 import {
   formatDecimal,
@@ -22,17 +24,30 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
         ? "text-[var(--status-warn)]"
         : "text-[var(--status-pass)]";
 
+  const cellBase =
+    "group flex flex-col justify-between gap-2.5 p-5 transition-colors duration-150 hover:bg-[var(--surface-page)]/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]";
+
   return (
     <section
       aria-label="Key operational metrics"
-      className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+      className="ieds-metric-rail grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"
     >
-      {/* KPI 1: Total Pipeline Value — Exact USD Accent Figure */}
-      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
-        <div className="text-xs font-medium text-[var(--text-secondary)]">
-          Total pipeline value
+      {/* Cell 1: Total Pipeline Value — Exact USD Accent Figure */}
+      <Link
+        href="/contracts"
+        className={`${cellBase} border-b border-[var(--hairline)] sm:border-r xl:border-b-0`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Total pipeline value
+          </span>
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
+          />
         </div>
-        <div className="tabular-nums-sans whitespace-nowrap text-[22px] sm:text-[24px] 2xl:text-[26px] font-medium leading-none tracking-[-0.02em] text-[var(--accent)]">
+        <div className="tabular-nums-sans whitespace-nowrap text-[1.375rem] sm:text-[1.5rem] 2xl:text-[1.625rem] font-medium leading-none tracking-[-0.02em] text-[var(--accent)]">
           {formatUsd(metrics.total_pipeline_value_usd)}
         </div>
         <div className="text-xs text-[var(--text-muted)]">
@@ -41,14 +56,24 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
           </span>{" "}
           tracked defense contracts
         </div>
-      </div>
+      </Link>
 
-      {/* KPI 2: Active CNC Batches */}
-      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
-        <div className="text-xs font-medium text-[var(--text-secondary)]">
-          Active CNC batches
+      {/* Cell 2: Active CNC Batches */}
+      <Link
+        href="/manufacturing"
+        className={`${cellBase} border-b border-[var(--hairline)] xl:border-b-0 xl:border-r`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Active CNC batches
+          </span>
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
+          />
         </div>
-        <div className="tabular-nums-sans text-[26px] font-medium leading-none tracking-[-0.02em] text-[var(--text-primary)]">
+        <div className="ieds-display text-[var(--text-primary)]">
           {formatInteger(metrics.active_cnc_batches_count)}
         </div>
         <div className="text-xs text-[var(--text-muted)]">
@@ -64,14 +89,24 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
           </span>{" "}
           5-axis CNC cells running
         </div>
-      </div>
+      </Link>
 
-      {/* KPI 3: AS9100 Pass Rate */}
-      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
-        <div className="text-xs font-medium text-[var(--text-secondary)]">
-          AS9100 pass rate
+      {/* Cell 3: AS9100 Pass Rate */}
+      <Link
+        href="/qa-testing"
+        className={`${cellBase} border-b border-[var(--hairline)] sm:border-b-0 sm:border-r`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            AS9100 pass rate
+          </span>
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
+          />
         </div>
-        <div className="tabular-nums-sans text-[26px] font-medium leading-none tracking-[-0.02em] text-[var(--text-primary)]">
+        <div className="ieds-display text-[var(--text-primary)]">
           {formatDecimal(metrics.as9100_pass_rate_pct, 1)}%
         </div>
         <div className="text-xs text-[var(--text-muted)]">
@@ -81,14 +116,21 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
           </span>{" "}
           live-fire tests · 85% target
         </div>
-      </div>
+      </Link>
 
-      {/* KPI 4: Pending ITAR Clearances */}
-      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
-        <div className="text-xs font-medium text-[var(--text-secondary)]">
-          Pending ITAR clearances
+      {/* Cell 4: Pending ITAR Clearances */}
+      <Link href="/itar-compliance" className={cellBase}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Pending ITAR clearances
+          </span>
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
+          />
         </div>
-        <div className="tabular-nums-sans text-[26px] font-medium leading-none tracking-[-0.02em] text-[var(--text-primary)]">
+        <div className="ieds-display text-[var(--text-primary)]">
           {formatInteger(metrics.pending_itar_clearances_count)}
         </div>
         <div className="text-xs text-[var(--text-muted)]">
@@ -107,7 +149,7 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
             </span>
           )}
         </div>
-      </div>
+      </Link>
     </section>
   );
 }

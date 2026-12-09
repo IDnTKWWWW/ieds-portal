@@ -187,31 +187,23 @@ const TONE_META: Record<
   ToastTone,
   {
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-    iconSurface: string;
     iconColor: string;
   }
 > = {
   success: {
     icon: CheckCircle2,
-    iconSurface:
-      "bg-[var(--status-pass-bg)] border-[var(--status-pass-border)]",
     iconColor: "text-[var(--status-pass)]",
   },
   warning: {
     icon: AlertTriangle,
-    iconSurface:
-      "bg-[var(--status-warn-bg)] border-[var(--status-warn-border)]",
     iconColor: "text-[var(--status-warn)]",
   },
   error: {
     icon: XCircle,
-    iconSurface:
-      "bg-[var(--status-fail-bg)] border-[var(--status-fail-border)]",
     iconColor: "text-[var(--status-fail)]",
   },
   info: {
     icon: Info,
-    iconSurface: "bg-[var(--accent-soft)] border-[var(--accent-border)]",
     iconColor: "text-[var(--accent)]",
   },
 };
@@ -290,16 +282,11 @@ export function Toaster() {
             }
             className="ieds-toast pointer-events-auto relative flex items-start gap-3 rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-card)] px-3.5 py-3 text-[var(--text-primary)] shadow-[var(--shadow-float)]"
           >
-            <span
+            <Icon
               aria-hidden="true"
-              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border ${meta.iconSurface}`}
-            >
-              <Icon
-                aria-hidden="true"
-                className={`h-3.5 w-3.5 ${meta.iconColor}`}
-                strokeWidth={1.75}
-              />
-            </span>
+              className={`mt-0.5 h-4 w-4 shrink-0 ${meta.iconColor}`}
+              strokeWidth={1.65}
+            />
             <div className="min-w-0 flex-1 pr-1">
               <div className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
                 {item.title}

@@ -51,15 +51,14 @@ export function ReadOnlyBanner({
     <div
       role="status"
       aria-live="polite"
-      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-[12px] border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-sm"
+      className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-card)] px-4 py-3 text-sm shadow-[var(--shadow-sm)]"
     >
       <div className="flex items-start gap-3 min-w-0">
-        <span
+        <Lock
           aria-hidden="true"
-          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-[var(--status-warn-border)] bg-[var(--surface-card)] text-[var(--status-warn)]"
-        >
-          <Lock aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </span>
+          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]"
+          strokeWidth={1.65}
+        />
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-[var(--text-primary)]">
             Read-only clearance · {currentMeta.label} cannot modify{" "}

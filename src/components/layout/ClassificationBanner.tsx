@@ -39,11 +39,7 @@ export function ClassificationBanner() {
         </div>
 
         <div className="flex items-center gap-3 shrink-0 whitespace-nowrap">
-          <span className="hidden md:inline-flex items-center gap-1.5 text-[var(--chrome-text-secondary)]">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-[var(--status-pass-dark)]"
-            />
+          <span className="hidden md:inline text-[var(--chrome-text-secondary)]">
             SIPRNET nominal
           </span>
           <span
