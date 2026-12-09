@@ -1,32 +1,62 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import Image from "next/image";
+import React, { useEffect, useId, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle,
   ArrowRight,
   BadgeCheck,
   ChevronDown,
-  ChevronUp,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
-  ShieldCheck,
   Users,
 } from "lucide-react";
 import { ClassificationBanner } from "@/components/layout/ClassificationBanner";
 import { useAuth } from "@/context/AuthContext";
 import { getDemoPinHint } from "@/lib/ieds-service";
-import { ROLE_METADATA } from "@/lib/rbac";
-import type { UserRole } from "@/types/ieds";
+import { PORTAL_ROUTES, ROLE_METADATA } from "@/lib/rbac";
+import type { ClearanceLevel, UserRole } from "@/types/ieds";
+import { InfinitechMark } from "@/components/ui/InfinitechMark";
+import { Button } from "@/components/ui/Button";
+import { FieldError, FieldLabel, inputStyles } from "@/components/ui/Field";
+import { toast } from "@/components/ui/ToastProvider";
+
+function formatClearance(level: ClearanceLevel): string {
+  switch (level) {
+    case "TOP_SECRET_SCI":
+      return "Top Secret SCI";
+    case "TOP_SECRET":
+      return "Top Secret";
+    case "SECRET":
+      return "Secret";
+    default:
+      return "CUI";
+  }
+}
+
+function stageBadgeForRole(role: UserRole): string {
+  if (role === "ADMIN") return "All gates";
+  const primaryRoute = ROLE_METADATA[role].primaryRoute;
+  const route = PORTAL_ROUTES.find((r) => r.path === primaryRoute);
+  return route?.bpCode ?? "Overview";
+}
 
 export default function LoginPage() {
   const router = useRouter();
-  const { user, demoUsers, isHydrated, isAuthenticating, loginWithBadge, switchRole } =
-    useAuth();
+  const errorId = useId();
+  const {
+    user,
+    demoUsers,
+    isHydrated,
+    isAuthenticating,
+    loginWithBadge,
+    switchRole,
+  } = useAuth();
 
   const [badgeId, setBadgeId] = useState("CAC-DIR-001");
   const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [demoPinHint, setDemoPinHint] = useState("2026");
@@ -45,259 +75,440 @@ export default function LoginPage() {
     e.preventDefault();
     setErrorMsg(null);
     const res = await loginWithBadge(badgeId, pin);
-    if (res.success) {
+    if (res.success && res.user) {
+      const meta = ROLE_METADATA[res.user.role];
+      toast.success(
+        `Authenticated as ${meta.label}`,
+        `${res.user.full_name} · ${res.user.badge_id}`
+      );
       router.push("/dashboard");
     } else {
-      setErrorMsg(res.error ?? "Authentication failed.");
+      setErrorMsg(
+        res.error ??
+          "Authentication failed. Verify your CAC badge ID and 4-digit PIN."
+      );
     }
   }
 
   async function handleQuickSwitch(role: UserRole) {
     setErrorMsg(null);
     const res = await switchRole(role);
-    if (res.success) {
+    if (res.success && res.user) {
+      const meta = ROLE_METADATA[res.user.role];
+      toast.success(
+        `Authenticated as ${meta.label}`,
+        `${res.user.full_name} · ${res.user.badge_id}`
+      );
       router.push("/dashboard");
     } else {
-      setErrorMsg(res.error ?? "Unable to switch demo role.");
+      setErrorMsg(res.error ?? "Unable to elevate demo session.");
     }
   }
 
+  const hasError = Boolean(errorMsg);
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#070D3B] text-slate-100">
+    <div className="min-h-screen flex flex-col bg-[var(--surface-page)] text-[var(--text-primary)]">
       <ClassificationBanner />
 
-      <div className="relative flex flex-1 items-center justify-center overflow-hidden px-4 py-10 scada-grid-bg">
-        {/* Subtle radial glow behind auth terminal */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(59,130,246,0.18),_transparent_58%)]"
-        />
-
-        <div className="relative z-10 w-full max-w-[960px] grid grid-cols-1 lg:grid-cols-12 overflow-hidden rounded-xl border border-indigo-400/25 bg-[#0B1354] shadow-2xl">
-          {/* Left Command Identity Panel */}
-          <div className="lg:col-span-5 flex flex-col justify-between bg-gradient-to-b from-[#0B1354] via-[#090F44] to-[#060A2E] p-7 border-b lg:border-b-0 lg:border-r border-indigo-400/20">
-            <div>
-              <div className="flex items-center gap-3.5">
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-white p-1 shadow-md ring-1 ring-white/25">
-                  <Image
-                    src="/images/infinitech-icon.png"
-                    alt="Infinitech Military Division"
-                    width={56}
-                    height={56}
-                    className="h-full w-full object-cover rounded-lg"
-                    priority
-                  />
+      <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-[calc(100vh-2rem)]">
+        {/* Left Command Briefing Column — Quiet Ink Graphite */}
+        <section
+          aria-label="System security briefing"
+          className="lg:col-span-5 flex flex-col justify-between bg-[var(--chrome-bg)] text-[var(--chrome-text-primary)] border-b lg:border-b-0 lg:border-r border-[var(--chrome-hairline)] p-8 sm:p-10 lg:p-12"
+        >
+          <div className="max-w-md">
+            <div className="flex items-center gap-3.5">
+              <InfinitechMark variant="framed-dark" size="lg" priority />
+              <div className="min-w-0">
+                <div
+                  translate="no"
+                  className="text-lg font-semibold leading-tight text-[var(--chrome-text-primary)]"
+                >
+                  Infinitech
                 </div>
-                <div>
-                  <div className="text-[11px] font-mono-tabular uppercase tracking-[0.2em] text-emerald-400">
-                    Defense Portal v1.0
-                  </div>
-                  <h1 className="text-xl font-bold tracking-wide text-white leading-tight">
-                    INFINITECH
-                  </h1>
-                  <div className="text-xs font-mono-tabular tracking-[0.18em] text-indigo-200/90 uppercase">
-                    Military Division
-                  </div>
-                </div>
-              </div>
-
-              <div className="mt-7 space-y-3">
-                <div className="text-sm font-semibold text-white">
-                  Infinitech Enterprise Defense Suite (IEDS)
-                </div>
-                <p className="text-xs leading-relaxed text-indigo-100/75">
-                  Stage-gated federal defense contracting, air-gapped weapons
-                  R&amp;D, 5-axis CNC fabrication ERP, AS9100 live-fire
-                  telemetry, and ITAR cryptographic dispatch compliance.
-                </p>
-              </div>
-
-              <div className="mt-6 space-y-2.5 border-t border-white/10 pt-5">
-                <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-                  <span className="text-indigo-200/70">CRYPTO BOUNDARY</span>
-                  <span className="text-emerald-400 font-semibold">
-                    HSM FIPS 140-2 L3
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-                  <span className="text-indigo-200/70">AUDIT LEDGER</span>
-                  <span className="text-emerald-400 font-semibold">
-                    SHA-256 HASH CHAIN
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-                  <span className="text-indigo-200/70">TRANSPORT</span>
-                  <span className="text-sky-300 font-semibold">
-                    SIPRNET IPsec TLS 1.3
-                  </span>
+                <div className="mt-0.5 text-xs leading-tight text-[var(--chrome-text-secondary)]">
+                  Military Division
                 </div>
               </div>
             </div>
 
-            <div className="mt-8 rounded-lg border border-amber-400/25 bg-amber-500/10 p-3 text-[11px] text-amber-100/90 leading-relaxed">
-              <div className="font-mono-tabular font-semibold uppercase tracking-wider text-amber-300 mb-1">
-                Notice // DoD Authorized Access Only
-              </div>
-              All CAC/PIV sessions, stage-gate transitions, and ITAR overrides
-              are cryptographically recorded in the immutable audit chain.
+            <div className="mt-10">
+              <h1 className="ieds-h1 sm:text-[1.875rem] text-[var(--chrome-text-primary)]">
+                Infinitech Enterprise Defense Suite
+              </h1>
+              <p className="mt-3 text-sm ieds-dark-copy text-[var(--chrome-text-secondary)]">
+                Stage-gated federal contracting, classified CAD engineering,
+                5-axis CNC fabrication, AS9100 live-fire quality assurance, and
+                ITAR export dispatch.
+              </p>
             </div>
-          </div>
 
-          {/* Right CAC/PIV Login Form + Collapsible Demo Role Switcher */}
-          <div className="lg:col-span-7 bg-[#F8FAFC] text-slate-900 p-7 sm:p-8 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between gap-2 pb-5 border-b border-slate-200">
-                <div>
-                  <div className="text-[11px] font-mono-tabular font-semibold uppercase tracking-[0.16em] text-[#0B1354]">
-                    Smart Card Authentication
+            {/* Flat-Crafted CAC / PIV Hardware Specification Plate */}
+            <div className="mt-8 rounded-[14px] border border-[var(--chrome-hairline-strong)] bg-[var(--chrome-popover)] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+              <div className="flex items-center justify-between gap-3 pb-4 border-b border-[var(--chrome-hairline)]">
+                <div className="flex items-center gap-3">
+                  {/* Flat Geometric EMV Smart-Card Contact Plate */}
+                  <svg
+                    aria-hidden="true"
+                    width="30"
+                    height="22"
+                    viewBox="0 0 30 22"
+                    fill="none"
+                    className="shrink-0"
+                  >
+                    <rect
+                      x="0.75"
+                      y="0.75"
+                      width="28.5"
+                      height="20.5"
+                      rx="3.5"
+                      stroke="#8C95AA"
+                      strokeWidth="1.25"
+                      fill="#161B26"
+                    />
+                    <line
+                      x1="10"
+                      y1="1"
+                      x2="10"
+                      y2="21"
+                      stroke="#4E566A"
+                      strokeWidth="1"
+                    />
+                    <line
+                      x1="20"
+                      y1="1"
+                      x2="20"
+                      y2="21"
+                      stroke="#4E566A"
+                      strokeWidth="1"
+                    />
+                    <line
+                      x1="1"
+                      y1="8"
+                      x2="10"
+                      y2="8"
+                      stroke="#4E566A"
+                      strokeWidth="1"
+                    />
+                    <line
+                      x1="1"
+                      y1="14"
+                      x2="10"
+                      y2="14"
+                      stroke="#4E566A"
+                      strokeWidth="1"
+                    />
+                    <line
+                      x1="20"
+                      y1="8"
+                      x2="29"
+                      y2="8"
+                      stroke="#4E566A"
+                      strokeWidth="1"
+                    />
+                    <line
+                      x1="20"
+                      y1="14"
+                      x2="29"
+                      y2="14"
+                      stroke="#4E566A"
+                      strokeWidth="1"
+                    />
+                  </svg>
+                  <div>
+                    <div className="text-[13px] font-medium text-[var(--chrome-text-primary)]">
+                      CAC / PIV hardware boundary
+                    </div>
+                    <div className="text-xs ieds-dark-copy text-[var(--chrome-text-muted)]">
+                      Mutual PKI certificate validation
+                    </div>
                   </div>
-                  <h2 className="mt-0.5 text-lg font-bold text-slate-900">
-                    CAC / PIV Badge Sign-In
-                  </h2>
                 </div>
-                <span className="inline-flex items-center gap-1.5 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-mono-tabular font-semibold text-emerald-800">
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  READER READY
+                <span
+                  translate="no"
+                  className="font-mono-tabular text-[11px] text-[var(--chrome-text-muted)]"
+                >
+                  PKI-L3
                 </span>
               </div>
 
-              <form onSubmit={handleFormSubmit} className="mt-5 space-y-4">
-                <div>
-                  <label
-                    htmlFor="badge-id"
-                    className="block text-xs font-semibold uppercase tracking-wider text-slate-700 mb-1.5"
+              <dl className="divide-y divide-[var(--chrome-hairline)] text-xs ieds-dark-copy">
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--chrome-text-muted)]">
+                    Cryptographic module
+                  </dt>
+                  <dd
+                    translate="no"
+                    className="font-mono-tabular font-medium text-[var(--chrome-text-primary)]"
                   >
-                    CAC / PIV Badge ID
-                  </label>
-                  <div className="relative">
-                    <BadgeCheck className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                      id="badge-id"
-                      type="text"
-                      value={badgeId}
-                      onChange={(e) => setBadgeId(e.target.value)}
-                      placeholder="CAC-DIR-001"
-                      autoComplete="username"
-                      className="w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 py-2.5 text-sm font-mono-tabular text-slate-900 uppercase placeholder:text-slate-400 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
-                    />
-                  </div>
+                    HSM-SEC-01 · FIPS 140-2 L3
+                  </dd>
                 </div>
+                <div className="flex items-center justify-between gap-4 py-2.5">
+                  <dt className="text-[var(--chrome-text-muted)]">
+                    Audit ledger
+                  </dt>
+                  <dd className="font-mono-tabular font-medium text-[var(--status-pass-dark)]">
+                    SHA-256 hash chain
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 pt-2.5">
+                  <dt className="text-[var(--chrome-text-muted)]">Transport</dt>
+                  <dd
+                    translate="no"
+                    className="font-mono-tabular font-medium text-[var(--chrome-text-primary)]"
+                  >
+                    SIPRNET IPsec TLS 1.3
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label
-                      htmlFor="cac-pin"
-                      className="block text-xs font-semibold uppercase tracking-wider text-slate-700"
-                    >
-                      Hardware PIN
-                    </label>
-                    <span className="text-[11px] font-mono-tabular text-slate-500">
-                      Demo PIN: <strong className="text-slate-700">{demoPinHint}</strong>
+          <p className="mt-10 max-w-md border-t border-[var(--chrome-hairline)] pt-4 text-xs ieds-dark-copy text-[var(--chrome-text-muted)]">
+            DoD authorized access only. All CAC/PIV sessions, stage-gate
+            approvals, and ITAR export actions are recorded in the immutable
+            SHA-256 audit chain.
+          </p>
+        </section>
+
+        {/* Right Sign-In Terminal — Calm Ink Light Surface */}
+        <main className="lg:col-span-7 flex items-center justify-center bg-[var(--surface-card)] px-6 py-10 sm:px-10 lg:px-12">
+          <div className="w-full max-w-[440px]">
+            <div className="flex items-baseline justify-between gap-3 pb-5 border-b border-[var(--hairline)]">
+              <div>
+                <h2 className="text-[1.375rem] font-medium leading-tight tracking-[-0.015em] text-[var(--text-primary)]">
+                  Sign in with CAC / PIV
+                </h2>
+                <p className="mt-1 text-sm text-[var(--text-secondary)]">
+                  Enter your smart-card badge identifier and hardware PIN
+                </p>
+              </div>
+              <span className="shrink-0 font-mono-tabular text-xs text-[var(--text-secondary)]">
+                Reader ready
+              </span>
+            </div>
+
+            <form onSubmit={handleFormSubmit} className="mt-6 space-y-5">
+              <div>
+                <FieldLabel htmlFor="badge-id">CAC / PIV badge ID</FieldLabel>
+                <div className="relative">
+                  <BadgeCheck
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]"
+                    strokeWidth={1.5}
+                  />
+                  <input
+                    id="badge-id"
+                    name="badge_id"
+                    type="text"
+                    required
+                    spellCheck={false}
+                    autoComplete="username"
+                    translate="no"
+                    aria-invalid={hasError || undefined}
+                    aria-describedby={hasError ? errorId : undefined}
+                    value={badgeId}
+                    onChange={(e) => {
+                      setBadgeId(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="CAC-DIR-001…"
+                    className={inputStyles({
+                      mono: true,
+                      invalid: hasError,
+                      className: "h-10 pl-9 uppercase",
+                    })}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <FieldLabel
+                  htmlFor="cac-pin"
+                  hint={
+                    <span className="font-mono-tabular">
+                      Demo PIN:{" "}
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {demoPinHint}
+                      </span>
                     </span>
-                  </div>
-                  <div className="relative">
-                    <KeyRound className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    <input
-                      id="cac-pin"
-                      type="password"
-                      value={pin}
-                      onChange={(e) => setPin(e.target.value)}
-                      placeholder="Enter 4-digit CAC PIN"
-                      autoComplete="current-password"
-                      className="w-full rounded-md border border-slate-300 bg-white pl-9 pr-3 py-2.5 text-sm font-mono-tabular text-slate-900 placeholder:text-slate-400 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
-                    />
-                  </div>
-                </div>
-
-                {errorMsg && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-800"
+                  }
+                >
+                  Hardware PIN
+                </FieldLabel>
+                <div className="relative">
+                  <KeyRound
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[var(--text-muted)]"
+                    strokeWidth={1.5}
+                  />
+                  <input
+                    id="cac-pin"
+                    name="pin"
+                    type={showPin ? "text" : "password"}
+                    inputMode="numeric"
+                    required
+                    autoComplete="current-password"
+                    aria-invalid={hasError || undefined}
+                    aria-describedby={hasError ? errorId : undefined}
+                    value={pin}
+                    onChange={(e) => {
+                      setPin(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder="Enter 4-digit PIN…"
+                    className={inputStyles({
+                      mono: true,
+                      invalid: hasError,
+                      className: "h-10 pl-9 pr-11",
+                    })}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPin((prev) => !prev)}
+                    aria-label={showPin ? "Hide PIN" : "Show PIN"}
+                    aria-pressed={showPin}
+                    className="ieds-press ieds-touch-target absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
                   >
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-                    <span>{errorMsg}</span>
-                  </div>
+                    {showPin ? (
+                      <EyeOff
+                        aria-hidden="true"
+                        className="h-4 w-4"
+                        strokeWidth={1.5}
+                      />
+                    ) : (
+                      <Eye
+                        aria-hidden="true"
+                        className="h-4 w-4"
+                        strokeWidth={1.5}
+                      />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <FieldError id={errorId} message={errorMsg} />
+
+              <Button
+                type="submit"
+                variant="primary"
+                size="lg"
+                fullWidth
+                loading={isAuthenticating}
+              >
+                {!isAuthenticating && (
+                  <Lock aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
                 )}
-
-                <button
-                  type="submit"
-                  disabled={isAuthenticating}
-                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#0B1354] px-4 py-2.5 text-xs font-mono-tabular font-semibold uppercase tracking-wider text-white shadow-sm hover:bg-[#131F73] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/40 disabled:opacity-60 transition-colors cursor-pointer"
-                >
-                  <Lock className="h-3.5 w-3.5" />
+                <span>
                   {isAuthenticating
-                    ? "Verifying PKI Certificate..."
-                    : "Authenticate CAC Session"}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </button>
-              </form>
+                    ? "Verifying PKI certificate…"
+                    : "Authenticate CAC session"}
+                </span>
+                {!isAuthenticating && (
+                  <ArrowRight
+                    aria-hidden="true"
+                    className="h-4 w-4"
+                    strokeWidth={1.5}
+                  />
+                )}
+              </Button>
+            </form>
 
-              {/* Collapsible Quick Demo Role Switcher */}
-              <div className="mt-6 rounded-lg border border-slate-300 bg-white overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setSwitcherOpen((prev) => !prev)}
-                  aria-expanded={switcherOpen}
-                  className="flex w-full items-center justify-between px-4 py-3 text-left bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <Users className="h-4 w-4 text-[#0B1354]" />
-                    <div>
-                      <div className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                        Quick Demo Role Switcher
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        One-click CAC elevation across all 6 pre-seeded IEDS roles
-                      </div>
+            {/* Flat Hairline-Ruled Quick Demo Role Switcher */}
+            <div className="mt-7 overflow-hidden rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-card)]">
+              <button
+                type="button"
+                onClick={() => setSwitcherOpen((prev) => !prev)}
+                aria-expanded={switcherOpen}
+                aria-controls="demo-role-grid"
+                className="ieds-press flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--surface-page)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <Users
+                    aria-hidden="true"
+                    className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                    strokeWidth={1.5}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                      Quick demo role switcher
+                    </div>
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      One-click sign-in across 6 pre-seeded CAC accounts
                     </div>
                   </div>
-                  {switcherOpen ? (
-                    <ChevronUp className="h-4 w-4 text-slate-500 shrink-0" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4 text-slate-500 shrink-0" />
-                  )}
-                </button>
+                </div>
+                <ChevronDown
+                  aria-hidden="true"
+                  className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform duration-200 ease-[var(--ease-out)] ${
+                    switcherOpen ? "rotate-180" : ""
+                  }`}
+                  strokeWidth={1.5}
+                />
+              </button>
 
-                {switcherOpen && (
-                  <div className="border-t border-slate-200 p-3 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {demoUsers.map((demoUser) => {
+              <div
+                id="demo-role-grid"
+                data-open={switcherOpen ? "true" : "false"}
+                inert={!switcherOpen || undefined}
+                className="ieds-accordion"
+              >
+                <div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-[var(--hairline)] divide-y divide-[var(--hairline)] sm:divide-y-0">
+                    {demoUsers.map((demoUser, idx) => {
                       const meta = ROLE_METADATA[demoUser.role];
+                      const stageTag = stageBadgeForRole(demoUser.role);
+                      const isRightCol = idx % 2 === 1;
+                      const isFirstRow = idx < 2;
+
                       return (
                         <button
                           key={demoUser.badge_id}
                           type="button"
                           disabled={isAuthenticating}
                           onClick={() => handleQuickSwitch(demoUser.role)}
-                          className="group flex flex-col justify-between rounded-md border border-slate-200 bg-slate-50/70 p-2.5 text-left hover:border-[#0B1354] hover:bg-[#0B1354]/[0.04] transition-colors cursor-pointer"
+                          className={`ieds-press group flex flex-col justify-between px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-page)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] disabled:opacity-50 cursor-pointer ${
+                            isRightCol ? "sm:border-l sm:border-[var(--hairline)]" : ""
+                          } ${
+                            !isFirstRow ? "sm:border-t sm:border-[var(--hairline)]" : ""
+                          }`}
                         >
                           <div className="flex items-center justify-between gap-2 w-full">
-                            <span className="font-mono-tabular text-[11px] font-bold text-[#0B1354]">
+                            <span
+                              translate="no"
+                              className="font-mono-tabular text-xs font-medium text-[var(--accent)]"
+                            >
                               {demoUser.badge_id}
                             </span>
-                            <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono-tabular text-[9px] font-semibold text-slate-700">
-                              {demoUser.clearance_level.replaceAll("_", " ")}
+                            <span
+                              translate="no"
+                              className="rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-page)] px-1.5 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--text-secondary)] whitespace-nowrap"
+                            >
+                              {stageTag}
                             </span>
                           </div>
-                          <div className="mt-1 text-xs font-semibold text-slate-900 group-hover:text-[#0B1354]">
+                          <div className="mt-1.5 text-[13px] font-medium text-[var(--text-primary)]">
                             {meta.label}
                           </div>
-                          <div className="text-[11px] text-slate-500 truncate">
-                            {demoUser.full_name}
+                          <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                            <span className="truncate">
+                              {demoUser.full_name}
+                            </span>
+                            <span className="shrink-0 font-mono-tabular text-[11px] whitespace-nowrap">
+                              {formatClearance(demoUser.clearance_level)}
+                            </span>
                           </div>
                         </button>
                       );
                     })}
                   </div>
-                )}
+                </div>
               </div>
             </div>
-
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3 text-[10px] font-mono-tabular text-slate-500">
-              <span>ARCHIMATE 3.1 // 3-LAYER VERIFIED</span>
-              <span>SUPABASE POSTGRESQL READY CONTRACT</span>
-            </div>
           </div>
-        </div>
+        </main>
       </div>
     </div>
   );

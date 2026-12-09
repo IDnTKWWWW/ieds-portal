@@ -3,17 +3,18 @@
 import React, { useState } from "react";
 import {
   AlertTriangle,
-  CheckCircle2,
+  Check,
   Lock,
   ShieldAlert,
   ShieldCheck,
-  XCircle,
 } from "lucide-react";
 import type {
   ClearAndDispatchItarInput,
   ItarClearanceItem,
 } from "@/types/ieds";
 import { TacticalModal } from "@/components/shared/TacticalModal";
+import { Button } from "@/components/ui/Button";
+import { FieldError, FieldLabel, inputStyles } from "@/components/ui/Field";
 
 interface DispatchClearanceModalProps {
   open: boolean;
@@ -23,6 +24,8 @@ interface DispatchClearanceModalProps {
   onVerifyPartner: (partnerId: string) => Promise<string | null>;
   onDispatch: (input: ClearAndDispatchItarInput) => Promise<string | null>;
 }
+
+const ERROR_ID = "dispatch-clearance-error";
 
 export function DispatchClearanceModal({
   open,
@@ -49,12 +52,16 @@ export function DispatchClearanceModal({
   const gate2As9100Ok = Boolean(item.as9100_certificate_number);
   const gate3InputsOk =
     exportLicense.trim().length > 0 && transportManifest.trim().length > 0;
+  const gatesCleared = [gate1PartnerOk, gate2As9100Ok, gate3InputsOk].filter(
+    Boolean
+  ).length;
   const allGatesMet =
     canWrite &&
     item.contract.stage === "AS9100_CERTIFIED" &&
     gate1PartnerOk &&
     gate2As9100Ok &&
     gate3InputsOk;
+  const isBusy = submitting || verifyingPartner;
 
   async function handleInlineVerify() {
     if (!item) return;
@@ -92,186 +99,259 @@ export function DispatchClearanceModal({
   return (
     <TacticalModal
       open={open}
-      onClose={onClose}
-      badge={`BP5 // HSM-SEC-01 EXPORT CLEARANCE (${item.contract.contract_number})`}
-      title="ITAR Export Clearance & HSM Cryptographic Seal"
-      subtitle="All 3 federal compliance gates must pass before sealing ITAR_DISPATCHED (permanent lock)."
+      onClose={isBusy ? () => {} : onClose}
+      badge={`BP5 · HSM-SEC-01 export clearance (${item.contract.contract_number})`}
+      title="ITAR export clearance & HSM seal"
+      subtitle="All 3 federal compliance gates must pass before permanently sealing this contract."
       maxWidthClass="max-w-2xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-        {/* 3-Point Automated Compliance Gate Checklist */}
-        <div className="rounded-md border border-slate-200 bg-slate-50 p-4 space-y-2.5">
-          <div className="font-mono-tabular text-[10px] font-bold uppercase tracking-wider text-slate-600">
-            Automated 3-Point ITAR Compliance Gate Checklist
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {/* Flat 3-Point Compliance Gate Sheet (Zero Nested Cards / Stripes) */}
+        <div className="overflow-hidden rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-card)] divide-y divide-[var(--hairline)]">
+          <div className="flex items-center justify-between gap-3 bg-[var(--surface-page)]/70 px-4 py-2.5 text-xs">
+            <span className="font-medium text-[var(--text-secondary)]">
+              3-point ITAR compliance checklist
+            </span>
+            <span
+              className={`font-mono-tabular font-medium ${
+                gatesCleared === 3
+                  ? "text-[var(--status-pass)]"
+                  : "text-[var(--text-primary)]"
+              }`}
+            >
+              {gatesCleared} of 3 cleared
+            </span>
           </div>
 
           {/* Gate 1: Partner DDTC/ITAR Verification */}
-          <div
-            className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2.5 ${
-              gate1PartnerOk
-                ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
-                : "border-red-300 bg-red-50 text-red-950"
-            }`}
-          >
-            <div className="flex items-start gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="flex items-start gap-2.5 min-w-0">
               {gate1PartnerOk ? (
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                <Check
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-pass)]"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
               ) : (
-                <ShieldAlert className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                <ShieldAlert
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-fail)]"
+                  strokeWidth={1.65}
+                  aria-hidden="true"
+                />
               )}
-              <div>
-                <div className="font-mono-tabular font-bold uppercase">
+              <div className="min-w-0">
+                <div
+                  className={`text-xs font-medium ${
+                    gate1PartnerOk
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--status-fail)]"
+                  }`}
+                >
                   {gate1PartnerOk
-                    ? "1. Partner DDTC / ITAR Standing Verified"
-                    : "1. ITAR HOLD: UNVERIFIED PARTNER"}
+                    ? "1. Partner DDTC standing verified"
+                    : "1. ITAR hold — unverified partner"}
                 </div>
-                <div className="text-[11px] opacity-90">
-                  {item.partner.organization_name} (CAGE {item.partner.cage_code}
+                <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                  {item.partner.organization_name} (CAGE{" "}
+                  <span translate="no" className="font-mono-tabular">
+                    {item.partner.cage_code}
+                  </span>
                   ) —{" "}
-                  {gate1PartnerOk
-                    ? item.partner.ddtc_registration_code ?? "DDTC Verified"
-                    : "Dispatch strictly blocked until ITAR Officer verifies DDTC registration."}
+                  {gate1PartnerOk ? (
+                    <span translate="no" className="font-mono-tabular">
+                      {item.partner.ddtc_registration_code ?? "DDTC verified"}
+                    </span>
+                  ) : (
+                    "Dispatch stays blocked until an ITAR officer verifies DDTC registration."
+                  )}
                 </div>
               </div>
             </div>
 
             {!gate1PartnerOk && canWrite && (
-              <button
+              <Button
                 type="button"
-                disabled={verifyingPartner}
+                variant="success"
+                size="sm"
+                loading={verifyingPartner}
+                disabled={submitting}
                 onClick={handleInlineVerify}
-                className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2.5 py-1.5 font-mono-tabular text-[10px] font-bold uppercase text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
               >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {verifyingPartner ? "Verifying..." : "Verify Partner DDTC"}
-              </button>
+                {!verifyingPartner && (
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {verifyingPartner ? "Verifying…" : "Verify partner DDTC"}
+              </Button>
             )}
           </div>
 
           {/* Gate 2: Valid AS9100 Certificate */}
-          <div
-            className={`flex items-start gap-2 rounded-md border px-3 py-2.5 ${
-              gate2As9100Ok
-                ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
-                : "border-red-300 bg-red-50 text-red-950"
-            }`}
-          >
+          <div className="flex items-start gap-2.5 px-4 py-3">
             {gate2As9100Ok ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+              <Check
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-pass)]"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
             ) : (
-              <XCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+              <ShieldAlert
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-fail)]"
+                strokeWidth={1.65}
+                aria-hidden="true"
+              />
             )}
             <div>
-              <div className="font-mono-tabular font-bold uppercase">
-                2. Valid AS9100 Ballistic Certificate
+              <div
+                className={`text-xs font-medium ${
+                  gate2As9100Ok
+                    ? "text-[var(--text-primary)]"
+                    : "text-[var(--status-fail)]"
+                }`}
+              >
+                2. Valid AS9100 ballistic certificate
               </div>
-              <div className="text-[11px] opacity-90">
-                {gate2As9100Ok
-                  ? `Verified Certificate ${item.as9100_certificate_number} (Lot ${item.batch_code ?? "Linked"}).`
-                  : "Missing passing AS9100 live-fire test certificate on live_fire_tests."}
+              <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                {gate2As9100Ok ? (
+                  <>
+                    Verified certificate{" "}
+                    <span translate="no" className="font-mono-tabular">
+                      {item.as9100_certificate_number}
+                    </span>{" "}
+                    (Lot{" "}
+                    <span translate="no" className="font-mono-tabular">
+                      {item.batch_code ?? "Linked"}
+                    </span>
+                    ).
+                  </>
+                ) : (
+                  "Missing a passing AS9100 live-fire certificate for this contract."
+                )}
               </div>
             </div>
           </div>
 
           {/* Gate 3: Export License & Manifest */}
-          <div
-            className={`flex items-start gap-2 rounded-md border px-3 py-2.5 ${
-              gate3InputsOk
-                ? "border-emerald-200 bg-emerald-50/70 text-emerald-950"
-                : "border-amber-200 bg-amber-50 text-amber-950"
-            }`}
-          >
+          <div className="flex items-start gap-2.5 px-4 py-3">
             {gate3InputsOk ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+              <Check
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-pass)]"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
             ) : (
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+              <AlertTriangle
+                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]"
+                strokeWidth={1.65}
+                aria-hidden="true"
+              />
             )}
             <div>
-              <div className="font-mono-tabular font-bold uppercase">
-                3. Export License &amp; Transport Manifest
+              <div className="text-xs font-medium text-[var(--text-primary)]">
+                3. Export license &amp; transport manifest
               </div>
-              <div className="text-[11px] opacity-90">
-                Enter official DDTC Export License # and SIPRNet Transport
-                Manifest ID below.
+              <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
+                Enter the DDTC export license number and SIPRNet transport
+                manifest identifier below.
               </div>
             </div>
           </div>
         </div>
 
         {/* License & Manifest Inputs */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label
-              htmlFor="itar-license"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Export License Number
-            </label>
+            <FieldLabel htmlFor="itar-license">
+              Export license number
+            </FieldLabel>
             <input
               id="itar-license"
+              name="export_license_number"
               type="text"
               required
+              autoComplete="off"
+              spellCheck={false}
+              translate="no"
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? ERROR_ID : undefined}
               value={exportLicense}
-              onChange={(e) => setExportLicense(e.target.value)}
-              placeholder="DSP-5-2026-5109"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular uppercase text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              onChange={(e) => {
+                setExportLicense(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="DSP-5-2026-5109…"
+              className={inputStyles({ mono: true, invalid: Boolean(error) })}
             />
           </div>
 
           <div>
-            <label
-              htmlFor="itar-manifest"
-              className="block font-mono-tabular font-semibold uppercase text-slate-700 mb-1"
-            >
-              Transport Manifest ID
-            </label>
+            <FieldLabel htmlFor="itar-manifest">
+              Transport manifest ID
+            </FieldLabel>
             <input
               id="itar-manifest"
+              name="transport_manifest_id"
               type="text"
               required
+              autoComplete="off"
+              spellCheck={false}
+              translate="no"
+              aria-invalid={Boolean(error)}
+              aria-describedby={error ? ERROR_ID : undefined}
               value={transportManifest}
-              onChange={(e) => setTransportManifest(e.target.value)}
-              placeholder="SIPR-MNF-90412"
-              className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 font-mono-tabular uppercase text-slate-900 focus:border-[#0B1354] focus:outline-none focus:ring-2 focus:ring-[#0B1354]/20"
+              onChange={(e) => {
+                setTransportManifest(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="SIPR-MNF-90412…"
+              className={inputStyles({ mono: true, invalid: Boolean(error) })}
             />
           </div>
         </div>
 
-        <div className="rounded-md border border-indigo-200 bg-indigo-50/70 px-3.5 py-2.5 font-mono-tabular text-[11px] text-[#0B1354]">
-          <strong>HSM-SEC-01 Notice:</strong> Sealing dispatch generates a
-          FIPS 140-2 SHA-256 signature hash and{" "}
-          <strong>permanently locks</strong> {item.contract.contract_number} at{" "}
-          <code>ITAR_DISPATCHED</code>.
+        <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--surface-page)] px-3.5 py-2.5 text-xs leading-relaxed text-[var(--text-secondary)]">
+          <Lock
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--accent)]"
+            strokeWidth={1.65}
+            aria-hidden="true"
+          />
+          <div>
+            <span className="font-medium text-[var(--text-primary)]">
+              HSM-SEC-01 seal notice:
+            </span>{" "}
+            Sealing dispatch signs a FIPS 140-2 SHA-256 hash and permanently
+            locks{" "}
+            <span
+              translate="no"
+              className="font-mono-tabular font-medium text-[var(--text-primary)]"
+            >
+              {item.contract.contract_number}
+            </span>{" "}
+            at ITAR Dispatched.
+          </div>
         </div>
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-red-900"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
+        <FieldError id={ERROR_ID} message={error} />
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-4">
-          <button
+        <div className="flex items-center justify-end gap-2.5 border-t border-[var(--hairline)] pt-4">
+          <Button
             type="button"
+            variant="secondary"
+            disabled={isBusy}
             onClick={onClose}
-            className="rounded-md border border-slate-300 bg-white px-3.5 py-2 font-mono-tabular font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="submit"
-            disabled={!allGatesMet || submitting}
-            className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-4 py-2 font-mono-tabular font-semibold text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            variant="success"
+            loading={submitting}
+            disabled={!allGatesMet || verifyingPartner}
           >
-            <Lock className="h-3.5 w-3.5" />
+            {!submitting && <Lock className="h-3.5 w-3.5" aria-hidden="true" />}
             {submitting
-              ? "Signing with HSM-SEC-01..."
-              : "Seal & Dispatch ITAR (Permanent Lock)"}
-          </button>
+              ? "Signing with HSM-SEC-01…"
+              : "Seal & dispatch ITAR"}
+          </Button>
         </div>
       </form>
     </TacticalModal>

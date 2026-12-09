@@ -8,40 +8,51 @@ export function CommandAlertsBar({ alerts }: { alerts: OperationalAlert[] }) {
 
   return (
     <section
-      aria-label="Active Command Alerts"
-      className="grid grid-cols-1 gap-3 lg:grid-cols-2"
+      aria-label="Active operational alerts"
+      className="overflow-hidden rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-card)] shadow-[var(--shadow-sm)] divide-y divide-[var(--hairline)]"
     >
       {alerts.map((alert) => {
         const isCritical = alert.severity === "CRITICAL";
         return (
           <div
             key={alert.id}
-            className={`flex items-start justify-between gap-3 rounded-lg border px-4 py-3 ${
-              isCritical
-                ? "border-red-300 bg-red-50/90 text-red-950"
-                : "border-amber-300 bg-amber-50/90 text-amber-950"
-            }`}
+            role={isCritical ? "alert" : "status"}
+            className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 px-4 py-3"
           >
-            <div className="flex items-start gap-2.5 min-w-0">
+            <div className="flex items-start gap-3 min-w-0">
               {isCritical ? (
-                <ShieldAlert className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
+                <ShieldAlert
+                  aria-hidden="true"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-fail)]"
+                  strokeWidth={1.65}
+                />
               ) : (
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--status-warn)]"
+                  strokeWidth={1.65}
+                />
               )}
+
               <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-bold uppercase ${
+                    className={`text-[13px] font-medium ${
                       isCritical
-                        ? "bg-red-600 text-white"
-                        : "bg-amber-600 text-white"
+                        ? "text-[var(--status-fail)]"
+                        : "text-[var(--text-primary)]"
                     }`}
+                  >
+                    {alert.title}
+                  </span>
+                  <span
+                    translate="no"
+                    className="font-mono-tabular text-[11px] text-[var(--text-muted)]"
                   >
                     {alert.code}
                   </span>
-                  <span className="text-xs font-bold">{alert.title}</span>
                 </div>
-                <p className="mt-1 text-xs opacity-85 leading-relaxed">
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                   {alert.description}
                 </p>
               </div>
@@ -49,14 +60,14 @@ export function CommandAlertsBar({ alerts }: { alerts: OperationalAlert[] }) {
 
             <Link
               href={alert.target_route}
-              className={`shrink-0 inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-[11px] font-mono-tabular font-semibold transition-colors ${
-                isCritical
-                  ? "border-red-300 bg-white text-red-800 hover:bg-red-100"
-                  : "border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
-              }`}
+              className="ieds-touch-target group inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[6px] px-2.5 py-1.5 text-xs font-medium text-[var(--accent)] hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-colors"
             >
-              {alert.action_label}
-              <ArrowRight className="h-3 w-3" />
+              <span>{alert.action_label}</span>
+              <ArrowRight
+                aria-hidden="true"
+                className="ieds-hover-arrow h-3.5 w-3.5 transition-transform duration-150 ease-[var(--ease-out)]"
+                strokeWidth={1.5}
+              />
             </Link>
           </div>
         );

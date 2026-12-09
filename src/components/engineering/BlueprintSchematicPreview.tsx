@@ -1,156 +1,198 @@
 import React from "react";
 import type { BlueprintRecord } from "@/types/ieds";
+import { formatInteger } from "@/lib/format";
 
 export function BlueprintSchematicPreview({
   blueprint,
+  flush = false,
 }: {
   blueprint: BlueprintRecord;
+  flush?: boolean;
 }) {
   const isImageDataUrl =
     typeof blueprint.file_url === "string" &&
     (blueprint.file_url.startsWith("data:image/") ||
       blueprint.file_url.startsWith("blob:"));
 
+  const frameClass = flush
+    ? "bg-[var(--scope-bg)] text-[var(--chrome-text-primary)]"
+    : "overflow-hidden rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)] text-[var(--chrome-text-primary)]";
+
   if (isImageDataUrl && blueprint.file_url) {
     return (
-      <div className="relative overflow-hidden rounded-md border border-indigo-400/30 bg-[#070B20] p-2">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={blueprint.file_url}
-          alt={`Schematic preview for ${blueprint.blueprint_code}`}
-          className="h-36 w-full object-contain rounded"
-        />
-        <div className="mt-1.5 flex items-center justify-between font-mono-tabular text-[10px] text-indigo-200/80 px-1">
-          <span>{blueprint.blueprint_code}</span>
-          <span>UPLOADED IMAGE ASSET</span>
+      <div className={frameClass}>
+        <div className="p-4">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={blueprint.file_url}
+            alt={`Schematic preview for ${blueprint.blueprint_code}`}
+            width={640}
+            height={224}
+            className="h-40 w-full rounded-[6px] object-contain"
+          />
+        </div>
+        <div className="flex items-center justify-between border-t border-[var(--scope-hairline)] bg-[var(--scope-card)] px-5 py-2 font-mono-tabular text-[11px] ieds-dark-copy text-[var(--chrome-text-secondary)]">
+          <span translate="no" className="text-[var(--chrome-text-primary)]">
+            {blueprint.blueprint_code}
+          </span>
+          <span>Uploaded image asset</span>
         </div>
       </div>
     );
   }
 
-  // Procedural dark-navy CAD orthographic blueprint schematic preview
+  // Precision Ink Dark orthographic CAD drafting plate
   return (
-    <div className="relative overflow-hidden rounded-md border border-indigo-400/30 bg-[#070D3B] p-3 scada-grid-bg text-indigo-100">
-      <div className="flex items-center justify-between font-mono-tabular text-[9px] uppercase tracking-wider text-sky-300/85 mb-1">
-        <span>{`CAD VIEW // ${blueprint.cad_format}`}</span>
-        <span>{`${blueprint.caliber_mm}MM · ${blueprint.mass_grams.toLocaleString()}G`}</span>
+    <div className={frameClass}>
+      <div className="px-5 pt-4 pb-3">
+        <svg
+          viewBox="0 0 380 120"
+          className="h-32 w-full"
+          role="img"
+          aria-label={`Orthographic schematic for ${blueprint.blueprint_code}`}
+        >
+          {/* Subtle Station Reference Hairlines */}
+          <line
+            x1="56"
+            y1="14"
+            x2="56"
+            y2="108"
+            stroke="rgba(238, 240, 245, 0.07)"
+            strokeWidth="1"
+          />
+          <line
+            x1="216"
+            y1="14"
+            x2="216"
+            y2="108"
+            stroke="rgba(238, 240, 245, 0.07)"
+            strokeWidth="1"
+          />
+          <line
+            x1="318"
+            y1="14"
+            x2="318"
+            y2="108"
+            stroke="rgba(238, 240, 245, 0.07)"
+            strokeWidth="1"
+          />
+
+          {/* Longitudinal Datum Axis */}
+          <line
+            x1="16"
+            y1="62"
+            x2="364"
+            y2="62"
+            stroke="rgba(238, 240, 245, 0.16)"
+            strokeDasharray="6 4"
+            strokeWidth="1"
+          />
+
+          {/* Calibrated Overall Length Dimension Line (Single Cyan Accent) */}
+          <line
+            x1="56"
+            y1="20"
+            x2="318"
+            y2="20"
+            stroke="#38BDF8"
+            strokeOpacity="0.65"
+            strokeWidth="1"
+          />
+          <line
+            x1="56"
+            y1="15"
+            x2="56"
+            y2="25"
+            stroke="#38BDF8"
+            strokeOpacity="0.85"
+            strokeWidth="1"
+          />
+          <line
+            x1="318"
+            y1="15"
+            x2="318"
+            y2="25"
+            stroke="#38BDF8"
+            strokeOpacity="0.85"
+            strokeWidth="1"
+          />
+          <text
+            x="187"
+            y="14"
+            fill="#CBD5E1"
+            fontSize="10"
+            fontFamily="var(--font-ibm-plex-mono), monospace"
+            textAnchor="middle"
+          >
+            {`${blueprint.caliber_mm} mm · ${formatInteger(blueprint.mass_grams)} g · ${blueprint.revision}`}
+          </text>
+
+          {/* Stabilizer Fins */}
+          <polygon
+            points="58,44 92,44 82,30 54,30"
+            fill="rgba(203, 213, 225, 0.06)"
+            stroke="#94A3B8"
+            strokeWidth="1.2"
+          />
+          <polygon
+            points="58,80 92,80 82,94 54,94"
+            fill="rgba(203, 213, 225, 0.06)"
+            stroke="#94A3B8"
+            strokeWidth="1.2"
+          />
+
+          {/* Cylindrical Body + Ogive Nosecone */}
+          <path
+            d="M 56 44 L 222 44 Q 274 46 318 62 Q 274 78 222 80 L 56 80 Z"
+            fill="rgba(238, 240, 245, 0.05)"
+            stroke="#CBD5E1"
+            strokeWidth="1.5"
+          />
+
+          {/* Internal Penetrator / Payload Bay */}
+          <rect
+            x="104"
+            y="51"
+            width="86"
+            height="22"
+            fill="rgba(56, 189, 248, 0.07)"
+            stroke="#64748B"
+            strokeDasharray="3 2"
+            strokeWidth="1"
+          />
+
+          {/* Nosecone Bulkhead & Center of Pressure Datum */}
+          <line
+            x1="222"
+            y1="44"
+            x2="222"
+            y2="80"
+            stroke="#64748B"
+            strokeWidth="1"
+          />
+          <circle
+            cx="260"
+            cy="62"
+            r="4.5"
+            fill="rgba(56, 189, 248, 0.14)"
+            stroke="#38BDF8"
+            strokeWidth="1.2"
+          />
+        </svg>
       </div>
 
-      <svg
-        viewBox="0 0 360 110"
-        className="h-28 w-full"
-        role="img"
-        aria-label={`Orthographic schematic for ${blueprint.blueprint_code}`}
-      >
-        {/* Centerline */}
-        <line
-          x1="14"
-          y1="55"
-          x2="346"
-          y2="55"
-          stroke="rgba(56, 189, 248, 0.35)"
-          strokeDasharray="6 4"
-          strokeWidth="1"
-        />
-        {/* Dimension guides */}
-        <line
-          x1="54"
-          y1="16"
-          x2="296"
-          y2="16"
-          stroke="rgba(16, 185, 129, 0.45)"
-          strokeWidth="1"
-        />
-        <line
-          x1="54"
-          y1="12"
-          x2="54"
-          y2="24"
-          stroke="rgba(16, 185, 129, 0.65)"
-          strokeWidth="1"
-        />
-        <line
-          x1="296"
-          y1="12"
-          x2="296"
-          y2="24"
-          stroke="rgba(16, 185, 129, 0.65)"
-          strokeWidth="1"
-        />
-        <text
-          x="175"
-          y="13"
-          fill="#6EE7B7"
-          fontSize="8"
-          fontFamily="monospace"
-          textAnchor="middle"
+      {/* Drafting Title Block Footer */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--scope-hairline)] bg-[var(--scope-card)] px-5 py-2 font-mono-tabular text-[11px] ieds-dark-copy text-[var(--chrome-text-secondary)]">
+        <span translate="no" className="text-[var(--chrome-text-primary)]">
+          {blueprint.blueprint_code} · {blueprint.cad_format}
+        </span>
+        <span
+          translate="no"
+          className="truncate text-[var(--chrome-text-muted)]"
         >
-          {`OA LENGTH · CAL ${blueprint.caliber_mm}MM · ${blueprint.revision}`}
-        </text>
-
-        {/* Tail fins */}
-        <polygon
-          points="56,36 88,36 78,24 52,24"
-          fill="rgba(56, 189, 248, 0.14)"
-          stroke="#38BDF8"
-          strokeWidth="1.2"
-        />
-        <polygon
-          points="56,74 88,74 78,86 52,86"
-          fill="rgba(56, 189, 248, 0.14)"
-          stroke="#38BDF8"
-          strokeWidth="1.2"
-        />
-
-        {/* Cylindrical ordnance body + ogive nosecone */}
-        <path
-          d="M 54 36 L 214 36 Q 262 38 298 55 Q 262 72 214 74 L 54 74 Z"
-          fill="rgba(99, 102, 241, 0.18)"
-          stroke="#93C5FD"
-          strokeWidth="1.6"
-        />
-
-        {/* Internal penetrator / avionics sections */}
-        <rect
-          x="102"
-          y="43"
-          width="74"
-          height="24"
-          fill="rgba(16, 185, 129, 0.14)"
-          stroke="#34D399"
-          strokeDasharray="3 2"
-          strokeWidth="1"
-        />
-        <line
-          x1="214"
-          y1="36"
-          x2="214"
-          y2="74"
-          stroke="#60A5FA"
-          strokeWidth="1"
-        />
-        <circle
-          cx="248"
-          cy="55"
-          r="5"
-          fill="rgba(251, 191, 36, 0.25)"
-          stroke="#FBBF24"
-          strokeWidth="1.2"
-        />
-
-        <text
-          x="180"
-          y="102"
-          fill="#CBD5E1"
-          fontSize="8"
-          fontFamily="monospace"
-          textAnchor="middle"
-        >
-          {blueprint.file_url
-            ? `REF: ${blueprint.file_url}`
-            : `AIR-GAPPED VAULT // ${blueprint.blueprint_code}`}
-        </text>
-      </svg>
+          {blueprint.file_url ?? "Orthographic CAD projection"}
+        </span>
+      </div>
     </div>
   );
 }

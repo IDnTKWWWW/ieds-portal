@@ -1,139 +1,155 @@
 import React from "react";
-import {
-  Activity,
-  DollarSign,
-  ShieldAlert,
-  Target,
-} from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import type { DashboardMetrics } from "@/types/ieds";
-import { StatusBadge } from "@/components/shared/StatusBadge";
-
-function formatUsdCompact(amount: number): string {
-  if (amount >= 1_000_000) {
-    return `$${(amount / 1_000_000).toFixed(2)}M`;
-  }
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(amount);
-}
+import {
+  formatDecimal,
+  formatInteger,
+  formatPlural,
+  formatUsd,
+} from "@/lib/format";
 
 export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
-  const passTone =
+  const passColorClass =
     metrics.as9100_pass_rate_pct >= 85
-      ? "emerald"
+      ? "text-[var(--status-pass)]"
       : metrics.as9100_pass_rate_pct >= 75
-        ? "amber"
-        : "crimson";
+        ? "text-[var(--status-warn)]"
+        : "text-[var(--status-fail)]";
 
-  const itarTone =
+  const itarDeltaColorClass =
     metrics.itar_holds_count > 0
-      ? "crimson"
+      ? "text-[var(--status-fail)]"
       : metrics.pending_itar_clearances_count > 0
-        ? "amber"
-        : "emerald";
+        ? "text-[var(--status-warn)]"
+        : "text-[var(--status-pass)]";
+
+  const cellBase =
+    "group flex flex-col justify-between gap-2.5 p-5 transition-colors duration-150 hover:bg-[var(--surface-page)]/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]";
 
   return (
     <section
-      aria-label="Command Key Performance Indicators"
-      className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+      aria-label="Key operational metrics"
+      className="ieds-metric-rail grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"
     >
-      {/* KPI 1: Total Pipeline Value */}
-      <div className="rounded-lg border border-slate-300 bg-white p-4 shadow-xs border-t-2 border-t-[#0B1354]">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-mono-tabular font-semibold uppercase tracking-wider text-slate-500">
-              Total Pipeline Value
-            </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900 font-mono-tabular">
-              {formatUsdCompact(metrics.total_pipeline_value_usd)}
-            </div>
-          </div>
-          <div className="rounded-md bg-[#0B1354]/10 p-2 text-[#0B1354]">
-            <DollarSign className="h-4 w-4" />
-          </div>
-        </div>
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-          <span>{metrics.total_contracts_count} tracked defense contracts</span>
-          <StatusBadge label="BO1 LEDGER" tone="navy" />
-        </div>
-      </div>
-
-      {/* KPI 2: Active CNC Batches */}
-      <div className="rounded-lg border border-slate-300 bg-white p-4 shadow-xs border-t-2 border-t-amber-500">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-mono-tabular font-semibold uppercase tracking-wider text-slate-500">
-              Active CNC Batches
-            </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900 font-mono-tabular">
-              {metrics.active_cnc_batches_count}
-              <span className="ml-1.5 text-xs font-medium text-slate-500">
-                IN PROGRESS
-              </span>
-            </div>
-          </div>
-          <div className="rounded-md bg-amber-500/15 p-2 text-amber-700">
-            <Activity className="h-4 w-4" />
-          </div>
-        </div>
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-          <span>{metrics.total_cnc_units_busy} 5-Axis CNC cells active</span>
-          <StatusBadge label="SCADA LIVE" tone="amber" pulse />
-        </div>
-      </div>
-
-      {/* KPI 3: AS9100 Pass Rate */}
-      <div className="rounded-lg border border-slate-300 bg-white p-4 shadow-xs border-t-2 border-t-emerald-600">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-mono-tabular font-semibold uppercase tracking-wider text-slate-500">
-              AS9100 Pass Rate
-            </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900 font-mono-tabular">
-              {metrics.as9100_pass_rate_pct.toFixed(1)}%
-            </div>
-          </div>
-          <div className="rounded-md bg-emerald-500/15 p-2 text-emerald-700">
-            <Target className="h-4 w-4" />
-          </div>
-        </div>
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-          <span>
-            {metrics.as9100_passed_count} / {metrics.as9100_total_tests} live-fire tests
+      {/* Cell 1: Total Pipeline Value — Exact USD Accent Figure */}
+      <Link
+        href="/contracts"
+        className={`${cellBase} border-b border-[var(--hairline)] sm:border-r xl:border-b-0`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Total pipeline value
           </span>
-          <StatusBadge label="AS9100D PASS" tone={passTone} />
-        </div>
-      </div>
-
-      {/* KPI 4: Pending ITAR Clearances */}
-      <div className="rounded-lg border border-slate-300 bg-white p-4 shadow-xs border-t-2 border-t-red-600">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-[11px] font-mono-tabular font-semibold uppercase tracking-wider text-slate-500">
-              Pending ITAR Clearances
-            </div>
-            <div className="mt-2 text-2xl font-bold tracking-tight text-slate-900 font-mono-tabular">
-              {metrics.pending_itar_clearances_count}
-              <span className="ml-1.5 text-xs font-medium text-red-700">
-                ({metrics.itar_holds_count} HOLD)
-              </span>
-            </div>
-          </div>
-          <div className="rounded-md bg-red-500/15 p-2 text-red-700">
-            <ShieldAlert className="h-4 w-4" />
-          </div>
-        </div>
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs text-slate-600">
-          <span>DDTC &amp; HSM seal queue</span>
-          <StatusBadge
-            label={metrics.itar_holds_count > 0 ? "ITAR HOLD" : "CLEAR"}
-            tone={itarTone}
-            pulse={metrics.itar_holds_count > 0}
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
           />
         </div>
-      </div>
+        <div className="tabular-nums-sans whitespace-nowrap text-[1.375rem] sm:text-[1.5rem] 2xl:text-[1.625rem] font-medium leading-none tracking-[-0.02em] text-[var(--accent)]">
+          {formatUsd(metrics.total_pipeline_value_usd)}
+        </div>
+        <div className="text-xs text-[var(--text-muted)]">
+          <span className="font-mono-tabular font-medium text-[var(--text-primary)]">
+            {formatInteger(metrics.total_contracts_count)}
+          </span>{" "}
+          tracked defense contracts
+        </div>
+      </Link>
+
+      {/* Cell 2: Active CNC Batches */}
+      <Link
+        href="/manufacturing"
+        className={`${cellBase} border-b border-[var(--hairline)] xl:border-b-0 xl:border-r`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Active CNC batches
+          </span>
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
+          />
+        </div>
+        <div className="ieds-display text-[var(--text-primary)]">
+          {formatInteger(metrics.active_cnc_batches_count)}
+        </div>
+        <div className="text-xs text-[var(--text-muted)]">
+          <span
+            className={`font-mono-tabular font-medium ${
+              metrics.total_cnc_units_busy > 0
+                ? "text-[var(--status-warn)]"
+                : "text-[var(--text-primary)]"
+            }`}
+          >
+            {formatInteger(metrics.total_cnc_units_busy)} of{" "}
+            {formatInteger(metrics.total_cnc_units_count)}
+          </span>{" "}
+          5-axis CNC cells running
+        </div>
+      </Link>
+
+      {/* Cell 3: AS9100 Pass Rate */}
+      <Link
+        href="/qa-testing"
+        className={`${cellBase} border-b border-[var(--hairline)] sm:border-b-0 sm:border-r`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            AS9100 pass rate
+          </span>
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
+          />
+        </div>
+        <div className="ieds-display text-[var(--text-primary)]">
+          {formatDecimal(metrics.as9100_pass_rate_pct, 1)}%
+        </div>
+        <div className="text-xs text-[var(--text-muted)]">
+          <span className={`font-mono-tabular font-medium ${passColorClass}`}>
+            {formatInteger(metrics.as9100_passed_count)} of{" "}
+            {formatInteger(metrics.as9100_total_tests)}
+          </span>{" "}
+          live-fire tests · 85% target
+        </div>
+      </Link>
+
+      {/* Cell 4: Pending ITAR Clearances */}
+      <Link href="/itar-compliance" className={cellBase}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-[var(--text-secondary)]">
+            Pending ITAR clearances
+          </span>
+          <ArrowUpRight
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+            strokeWidth={1.5}
+          />
+        </div>
+        <div className="ieds-display text-[var(--text-primary)]">
+          {formatInteger(metrics.pending_itar_clearances_count)}
+        </div>
+        <div className="text-xs text-[var(--text-muted)]">
+          {metrics.itar_holds_count > 0 ? (
+            <>
+              <span
+                className={`font-mono-tabular font-medium ${itarDeltaColorClass}`}
+              >
+                {formatPlural(metrics.itar_holds_count, "partner hold")}
+              </span>{" "}
+              · DDTC required
+            </>
+          ) : (
+            <span className={`font-medium ${itarDeltaColorClass}`}>
+              All partners DDTC verified
+            </span>
+          )}
+        </div>
+      </Link>
     </section>
   );
 }

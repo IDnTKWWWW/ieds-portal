@@ -426,9 +426,10 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
   const activeBatches = db.production_batches.filter(
     (b) => b.status === "IN_PROGRESS" || b.status === "QUEUED"
   );
-  const busyCncCount = db.equipment_assets.filter(
-    (e) => e.asset_type === "CNC_MILL" && e.status === "BUSY"
-  ).length;
+  const cncAssets = db.equipment_assets.filter(
+    (e) => e.asset_type === "CNC_MILL"
+  );
+  const busyCncCount = cncAssets.filter((e) => e.status === "BUSY").length;
 
   const totalTests = db.live_fire_tests.length;
   const passedTests = db.live_fire_tests.filter((t) => t.as9100_pass).length;
@@ -449,6 +450,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     total_contracts_count: db.contracts.length,
     active_cnc_batches_count: activeBatches.length,
     total_cnc_units_busy: busyCncCount,
+    total_cnc_units_count: cncAssets.length,
     as9100_pass_rate_pct: passRatePct,
     as9100_passed_count: passedTests,
     as9100_total_tests: totalTests,
@@ -456,7 +458,22 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     itar_holds_count: itarHolds,
   };
 
+  const infrastructure = await getInfrastructureHealth();
+  const audit_chain_status = computeAuditChainVerificationInternal();
+
   const alerts: OperationalAlert[] = [];
+
+  if (!audit_chain_status.intact) {
+    alerts.push({
+      id: "alert-hsm-chain-breach",
+      severity: "CRITICAL",
+      code: "HSM-CHAIN-BREACH",
+      title: "Cryptographic audit chain compromised",
+      description: `Tampering detected at ${audit_chain_status.first_broken_log_id ?? "ledger entry"} (${audit_chain_status.verified_count} of ${audit_chain_status.total_records} records verified before mismatch).`,
+      target_route: "/itar-compliance?tab=audit",
+      action_label: "Inspect audit chain",
+    });
+  }
 
   for (const item of db.inventory_items) {
     if (item.quantity_on_hand <= item.reorder_level) {
@@ -466,8 +483,8 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
         code: "ERP-STOCK-LOW",
         title: `${item.item_name} at or below reorder threshold`,
         description: `${item.quantity_on_hand} ${item.unit_of_measure} on hand vs ${item.reorder_level} ${item.unit_of_measure} minimum (${item.storage_vault}).`,
-        target_route: "/manufacturing",
-        action_label: "Inspect BOM Stock",
+        target_route: "/manufacturing?tab=inventory",
+        action_label: "Inspect BOM stock",
       });
     }
   }
@@ -479,16 +496,13 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
         id: `alert-itar-${dispatch.id}`,
         severity: "CRITICAL",
         code: "ITAR-HOLD-DDTC",
-        title: `ITAR Hold — ${partner?.organization_name ?? "Partner"} unverified`,
+        title: `ITAR hold — ${partner?.organization_name ?? "Partner"} unverified`,
         description: `Dispatch ${dispatch.dispatch_code} is blocked until DDTC registration is verified by an ITAR Compliance Officer.`,
-        target_route: "/itar-compliance",
-        action_label: "Review ITAR Gate",
+        target_route: `/itar-compliance?contract=${encodeURIComponent(dispatch.contract_id)}`,
+        action_label: "Review ITAR gate",
       });
     }
   }
-
-  const infrastructure = await getInfrastructureHealth();
-  const audit_chain_status = computeAuditChainVerificationInternal();
 
   return {
     metrics,

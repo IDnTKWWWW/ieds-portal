@@ -330,6 +330,7 @@ export interface DashboardMetrics {
   total_contracts_count: number;
   active_cnc_batches_count: number;
   total_cnc_units_busy: number;
+  total_cnc_units_count: number;
   as9100_pass_rate_pct: number;
   as9100_passed_count: number;
   as9100_total_tests: number;

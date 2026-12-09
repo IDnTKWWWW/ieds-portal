@@ -29,7 +29,7 @@ export const PORTAL_ROUTES: NavRouteConfig[] = [
     bpCode: "EXEC-CMD",
     acCode: "IEDS-CORE",
     doCode: "DO1–DO5",
-    description: "Enterprise pipeline telemetry, SCADA health HUD, and ITAR alerts.",
+    description: "Enterprise pipeline telemetry, SCADA health, and ITAR alerts",
     ownerRoles: [
       "ADMIN",
       "CONTRACTING_DIRECTOR",
@@ -46,7 +46,7 @@ export const PORTAL_ROUTES: NavRouteConfig[] = [
     bpCode: "BP1",
     acCode: "AC2",
     doCode: "BO1",
-    description: "Federal defense bidding, partner vetting, and contract awards.",
+    description: "Federal defense bidding, partner vetting, and contract awards",
     ownerRoles: ["CONTRACTING_DIRECTOR", "ADMIN"],
   },
   {
@@ -56,7 +56,7 @@ export const PORTAL_ROUTES: NavRouteConfig[] = [
     bpCode: "BP2",
     acCode: "AC1 / AC3",
     doCode: "DO1 / DO3",
-    description: "Classified 3D CAD blueprints and ballistic physics simulation.",
+    description: "Classified 3D CAD blueprints and ballistic physics simulation",
     ownerRoles: ["LEAD_ENGINEER", "ADMIN"],
   },
   {
@@ -66,7 +66,7 @@ export const PORTAL_ROUTES: NavRouteConfig[] = [
     bpCode: "BP3",
     acCode: "AC2",
     doCode: "DO2 / BO3",
-    description: "5-Axis CNC batch execution, SCADA floor telemetry, and BOM stock.",
+    description: "5-axis CNC batch execution, SCADA floor telemetry, and BOM stock",
     ownerRoles: ["MFG_TECH", "ADMIN"],
   },
   {
@@ -76,7 +76,7 @@ export const PORTAL_ROUTES: NavRouteConfig[] = [
     bpCode: "BP4",
     acCode: "AC4",
     doCode: "DO4 / BO4",
-    description: "Live-fire chamber sensor telemetry and AS9100 certification.",
+    description: "Live-fire chamber sensor telemetry and AS9100 certification",
     ownerRoles: ["QA_INSPECTOR", "ADMIN"],
   },
   {
@@ -86,7 +86,7 @@ export const PORTAL_ROUTES: NavRouteConfig[] = [
     bpCode: "BP5",
     acCode: "AC5",
     doCode: "DO5 / BO5",
-    description: "DDTC compliance holds, HSM cryptographic sealing, and audit trail.",
+    description: "DDTC compliance holds, HSM cryptographic sealing, and audit trail",
     ownerRoles: ["ITAR_OFFICER", "ADMIN"],
   },
 ];
@@ -106,48 +106,48 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
     label: "Contracting Director",
     shortBadge: "DIR",
     primaryRoute: "/contracts",
-    accentClass: "bg-indigo-500/15 text-indigo-200 border-indigo-400/30",
-    scopeSummary: "Owns BP1 bidding, federal procurement contracts, and partner awards.",
+    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
+    scopeSummary: "Owns BP1 bidding, federal procurement contracts, and partner awards",
   },
   LEAD_ENGINEER: {
     role: "LEAD_ENGINEER",
     label: "Lead Weapons Engineer",
     shortBadge: "ENG",
     primaryRoute: "/engineering",
-    accentClass: "bg-sky-500/15 text-sky-200 border-sky-400/30",
-    scopeSummary: "Owns BP2 classified CAD blueprints and ballistic simulation gates.",
+    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
+    scopeSummary: "Owns BP2 classified CAD blueprints and ballistic simulation gates",
   },
   MFG_TECH: {
     role: "MFG_TECH",
     label: "Manufacturing Tech",
     shortBadge: "MFG",
     primaryRoute: "/manufacturing",
-    accentClass: "bg-amber-500/15 text-amber-200 border-amber-400/30",
-    scopeSummary: "Owns BP3 5-Axis CNC fabrication batches, SCADA control, and BOM stock.",
+    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
+    scopeSummary: "Owns BP3 5-axis CNC fabrication batches, SCADA control, and BOM stock",
   },
   QA_INSPECTOR: {
     role: "QA_INSPECTOR",
     label: "Ballistics QA Inspector",
     shortBadge: "QA",
     primaryRoute: "/qa-testing",
-    accentClass: "bg-emerald-500/15 text-emerald-200 border-emerald-400/30",
-    scopeSummary: "Owns BP4 live-fire ballistic telemetry tests and AS9100 certification.",
+    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
+    scopeSummary: "Owns BP4 live-fire ballistic telemetry tests and AS9100 certification",
   },
   ITAR_OFFICER: {
     role: "ITAR_OFFICER",
     label: "ITAR Compliance Officer",
     shortBadge: "ITAR",
     primaryRoute: "/itar-compliance",
-    accentClass: "bg-rose-500/15 text-rose-200 border-rose-400/30",
-    scopeSummary: "Owns BP5 DDTC/ITAR export clearance, HSM seals, and audit chain.",
+    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
+    scopeSummary: "Owns BP5 DDTC/ITAR export clearance, HSM seals, and audit chain",
   },
   ADMIN: {
     role: "ADMIN",
     label: "Defense System Admin",
     shortBadge: "ADM",
     primaryRoute: "/dashboard",
-    accentClass: "bg-slate-200/15 text-white border-white/30",
-    scopeSummary: "Full cross-layer command authority across BP1–BP5 and SIPRNet nodes.",
+    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
+    scopeSummary: "Full cross-layer command authority across BP1–BP5 and SIPRNet nodes",
   },
 };
 
@@ -205,42 +205,42 @@ export const CONTRACT_STAGE_META: Record<
 > = {
   BID_SUBMITTED: {
     label: "Bid Submitted",
-    shortLabel: "BID SUBMITTED",
+    shortLabel: "Bid submitted",
     tone: "amber",
     completedSteps: 0,
     activeStep: 1,
   },
   CONTRACT_AWARDED: {
     label: "Contract Awarded",
-    shortLabel: "AWARDED",
+    shortLabel: "Awarded",
     tone: "navy",
     completedSteps: 1,
     activeStep: 2,
   },
   DESIGN_VERIFIED: {
     label: "Design Verified",
-    shortLabel: "DESIGN VERIFIED",
+    shortLabel: "Design verified",
     tone: "navy",
     completedSteps: 2,
     activeStep: 3,
   },
   FABRICATED: {
     label: "Fabricated",
-    shortLabel: "FABRICATED",
+    shortLabel: "Fabricated",
     tone: "amber",
     completedSteps: 3,
     activeStep: 4,
   },
   AS9100_CERTIFIED: {
     label: "AS9100 Certified",
-    shortLabel: "AS9100 CERT",
+    shortLabel: "AS9100 certified",
     tone: "emerald",
     completedSteps: 4,
     activeStep: 5,
   },
   ITAR_DISPATCHED: {
     label: "ITAR Dispatched",
-    shortLabel: "ITAR DISPATCHED",
+    shortLabel: "ITAR dispatched",
     tone: "emerald",
     completedSteps: 5,
     activeStep: null,
@@ -258,4 +258,43 @@ export function mapStageToFiveSteps(stage: ContractStage): VisualPipelineStep[] 
     }
     return { ...tpl, state };
   });
+}
+
+export function routeForContractStage(
+  stage: ContractStage,
+  contractId: string
+): string {
+  const encoded = encodeURIComponent(contractId);
+  switch (stage) {
+    case "BID_SUBMITTED":
+      return `/contracts?contract=${encoded}`;
+    case "CONTRACT_AWARDED":
+      return `/engineering?contract=${encoded}`;
+    case "DESIGN_VERIFIED":
+      return `/manufacturing?contract=${encoded}`;
+    case "FABRICATED":
+      return `/qa-testing?contract=${encoded}`;
+    case "AS9100_CERTIFIED":
+    case "ITAR_DISPATCHED":
+      return `/itar-compliance?contract=${encoded}`;
+  }
+}
+
+export function routeForGateStep(
+  stepNumber: 1 | 2 | 3 | 4 | 5,
+  contractId: string
+): string {
+  const encoded = encodeURIComponent(contractId);
+  switch (stepNumber) {
+    case 1:
+      return `/contracts?contract=${encoded}`;
+    case 2:
+      return `/engineering?contract=${encoded}`;
+    case 3:
+      return `/manufacturing?contract=${encoded}`;
+    case 4:
+      return `/qa-testing?contract=${encoded}`;
+    case 5:
+      return `/itar-compliance?contract=${encoded}`;
+  }
 }
