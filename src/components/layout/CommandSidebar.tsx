@@ -10,10 +10,12 @@ import {
   Cpu,
   Crosshair,
   FileText,
+  HelpCircle,
   LayoutDashboard,
   LogOut,
   RefreshCw,
   RotateCcw,
+  Search,
   ShieldAlert,
   Wrench,
   X,
@@ -58,9 +60,13 @@ function formatClearanceLabel(level: ClearanceLevel): string {
 export function CommandSidebarContent({
   onNavigate,
   onCloseMobile,
+  onOpenCommandPalette,
+  onOpenHelp,
 }: {
   onNavigate?: () => void;
   onCloseMobile?: () => void;
+  onOpenCommandPalette?: () => void;
+  onOpenHelp?: () => void;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -69,15 +75,38 @@ export function CommandSidebarContent({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+
   const footerRef = useRef<HTMLDivElement | null>(null);
+  const switcherTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const resetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const roleOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const resetCancelRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!switcherOpen && !confirmReset) return;
 
+    const focusTimer = window.setTimeout(() => {
+      if (switcherOpen) {
+        const currentIdx = demoUsers.findIndex((u) => u.role === user?.role);
+        const target =
+          roleOptionRefs.current[currentIdx >= 0 ? currentIdx : 0] ??
+          roleOptionRefs.current[0];
+        target?.focus();
+      } else if (confirmReset) {
+        resetCancelRef.current?.focus();
+      }
+    }, 15);
+
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        const restoreTarget = switcherOpen
+          ? switcherTriggerRef.current
+          : resetTriggerRef.current;
         setSwitcherOpen(false);
         setConfirmReset(false);
+        restoreTarget?.focus();
       }
     }
 
@@ -94,14 +123,36 @@ export function CommandSidebarContent({
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("mousedown", handlePointerDown);
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("mousedown", handlePointerDown);
     };
-  }, [switcherOpen, confirmReset]);
+  }, [switcherOpen, confirmReset, demoUsers, user?.role]);
 
   if (!user) return null;
 
   const roleMeta = ROLE_METADATA[user.role];
+
+  function handleRoleMenuKeyDown(
+    e: React.KeyboardEvent<HTMLButtonElement>,
+    idx: number
+  ) {
+    const count = demoUsers.length;
+    if (count === 0) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      roleOptionRefs.current[(idx + 1) % count]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      roleOptionRefs.current[(idx - 1 + count) % count]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      roleOptionRefs.current[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      roleOptionRefs.current[count - 1]?.focus();
+    }
+  }
 
   async function handleRoleSwitch(targetRole: UserRole) {
     const res = await switchRole(targetRole);
@@ -167,7 +218,7 @@ export function CommandSidebarContent({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="ieds-press inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--chrome-text-secondary)] hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+            className="ieds-press ieds-touch-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--chrome-text-secondary)] hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
           >
             <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
           </button>
@@ -199,11 +250,57 @@ export function CommandSidebarContent({
 
       {/* Role-Aware Module Navigation */}
       <nav
-        className="flex-1 overflow-y-auto px-3 py-4"
+        className="flex-1 overflow-y-auto px-3 py-3.5"
         aria-label="Primary navigation"
       >
-        <div className="px-2.5 pb-2 text-xs font-medium text-[var(--chrome-text-muted)]">
-          Modules
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={() => {
+              onCloseMobile?.();
+              onOpenCommandPalette();
+            }}
+            className="ieds-press mb-3.5 flex h-9 w-full items-center justify-between gap-2 rounded-[8px] border border-[var(--chrome-hairline-strong)] bg-white/[0.03] px-2.5 text-xs text-[var(--chrome-text-secondary)] transition-colors hover:bg-[var(--chrome-raised)] hover:text-[var(--chrome-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Search
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 text-[var(--chrome-text-muted)]"
+                strokeWidth={1.5}
+              />
+              <span className="truncate">Search or jump…</span>
+            </span>
+            <kbd
+              translate="no"
+              className="shrink-0 rounded-[4px] border border-[var(--chrome-hairline-strong)] bg-[var(--chrome-bg)] px-1.5 py-0.5 font-mono-tabular text-[10px] text-[var(--chrome-text-muted)]"
+            >
+              ⌘K
+            </kbd>
+          </button>
+        )}
+
+        <div className="flex items-center justify-between px-2.5 pb-2">
+          <span className="text-xs font-medium text-[var(--chrome-text-muted)]">
+            Modules
+          </span>
+          {onOpenHelp && (
+            <button
+              type="button"
+              onClick={() => {
+                onCloseMobile?.();
+                onOpenHelp();
+              }}
+              aria-label="Keyboard shortcuts and defense glossary"
+              title="Keyboard shortcuts & glossary (?)"
+              className="ieds-press ieds-touch-target inline-flex h-6 w-6 items-center justify-center rounded-[6px] text-[var(--chrome-text-muted)] transition-colors hover:bg-white/[0.06] hover:text-[var(--chrome-text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer"
+            >
+              <HelpCircle
+                aria-hidden="true"
+                className="h-3.5 w-3.5"
+                strokeWidth={1.5}
+              />
+            </button>
+          )}
         </div>
 
         <div className="space-y-1">
@@ -222,19 +319,12 @@ export function CommandSidebarContent({
                 onClick={onNavigate}
                 data-active={isActive ? "true" : "false"}
                 aria-current={isActive ? "page" : undefined}
-                className={`ieds-nav-item relative flex h-10 items-center justify-between gap-2 rounded-[8px] px-2.5 text-[13.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
+                className={`ieds-nav-item flex h-10 items-center justify-between gap-2 rounded-[8px] px-2.5 text-[13.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
                   isActive
                     ? "bg-[var(--chrome-raised)] text-[var(--chrome-text-primary)] border border-[var(--chrome-hairline-strong)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
                     : "border border-transparent text-[var(--chrome-text-secondary)]"
                 }`}
               >
-                {isActive && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-white"
-                  />
-                )}
-
                 <span className="flex min-w-0 items-center gap-2.5">
                   <Icon
                     aria-hidden="true"
@@ -261,7 +351,7 @@ export function CommandSidebarContent({
                       translate="no"
                       className={`font-mono-tabular text-[11px] ${
                         isActive
-                          ? "text-[var(--chrome-text-secondary)]"
+                          ? "text-[var(--chrome-text-primary)]"
                           : "text-[var(--chrome-text-muted)]"
                       }`}
                     >
@@ -290,16 +380,20 @@ export function CommandSidebarContent({
               Select CAC demo session
             </div>
             <div className="space-y-0.5">
-              {demoUsers.map((demoUser) => {
+              {demoUsers.map((demoUser, idx) => {
                 const isCurrent = demoUser.role === user.role;
                 const meta = ROLE_METADATA[demoUser.role];
                 return (
                   <button
                     key={demoUser.badge_id}
+                    ref={(el) => {
+                      roleOptionRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="menuitemradio"
                     aria-checked={isCurrent}
                     disabled={isAuthenticating}
+                    onKeyDown={(e) => handleRoleMenuKeyDown(e, idx)}
                     onClick={() => handleRoleSwitch(demoUser.role)}
                     className={`ieds-press flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 cursor-pointer ${
                       isCurrent
@@ -348,14 +442,18 @@ export function CommandSidebarContent({
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <Button
-                variant="chrome"
-                size="sm"
+              <button
+                ref={resetCancelRef}
+                type="button"
                 disabled={isResetting}
-                onClick={() => setConfirmReset(false)}
+                onClick={() => {
+                  setConfirmReset(false);
+                  resetTriggerRef.current?.focus();
+                }}
+                className="ieds-press ieds-btn-chrome inline-flex h-8 items-center justify-center rounded-[8px] px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 disabled:opacity-45 cursor-pointer"
               >
                 Cancel
-              </Button>
+              </button>
               <Button
                 variant="primary"
                 size="sm"
@@ -368,17 +466,16 @@ export function CommandSidebarContent({
           </div>
         )}
 
-        <Button
-          variant="chrome"
-          size="sm"
-          fullWidth
+        <button
+          ref={switcherTriggerRef}
+          type="button"
           aria-expanded={switcherOpen}
           aria-haspopup="menu"
           onClick={() => {
             setConfirmReset(false);
             setSwitcherOpen((prev) => !prev);
           }}
-          className="justify-between"
+          className="ieds-press ieds-btn-chrome flex h-8 w-full items-center justify-between gap-2 rounded-[8px] px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--chrome-bg)] cursor-pointer"
         >
           <span className="flex items-center gap-2">
             <RefreshCw
@@ -401,18 +498,18 @@ export function CommandSidebarContent({
               strokeWidth={1.5}
             />
           )}
-        </Button>
+        </button>
 
         <div className="grid grid-cols-2 gap-1.5">
-          <Button
-            variant="chrome-ghost"
-            size="sm"
+          <button
+            ref={resetTriggerRef}
+            type="button"
             aria-expanded={confirmReset}
             onClick={() => {
               setSwitcherOpen(false);
               setConfirmReset((prev) => !prev);
             }}
-            className="justify-start px-2.5"
+            className="ieds-press ieds-btn-chrome-ghost inline-flex h-8 items-center justify-start gap-1.5 rounded-[8px] px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--chrome-bg)] cursor-pointer"
           >
             <RotateCcw
               aria-hidden="true"
@@ -420,7 +517,7 @@ export function CommandSidebarContent({
               strokeWidth={1.5}
             />
             Reset seed
-          </Button>
+          </button>
 
           <Button
             variant="chrome-ghost"
@@ -441,10 +538,19 @@ export function CommandSidebarContent({
   );
 }
 
-export function CommandSidebar() {
+export function CommandSidebar({
+  onOpenCommandPalette,
+  onOpenHelp,
+}: {
+  onOpenCommandPalette?: () => void;
+  onOpenHelp?: () => void;
+}) {
   return (
     <aside className="hidden lg:flex sticky top-8 h-[calc(100vh-2rem)] w-64 shrink-0 flex-col border-r border-[var(--chrome-hairline)]">
-      <CommandSidebarContent />
+      <CommandSidebarContent
+        onOpenCommandPalette={onOpenCommandPalette}
+        onOpenHelp={onOpenHelp}
+      />
     </aside>
   );
 }

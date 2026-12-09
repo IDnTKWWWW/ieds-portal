@@ -1,6 +1,11 @@
 import React from "react";
 import type { DashboardMetrics } from "@/types/ieds";
-import { formatDecimal, formatInteger, formatUsd } from "@/lib/format";
+import {
+  formatDecimal,
+  formatInteger,
+  formatPlural,
+  formatUsd,
+} from "@/lib/format";
 
 export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
   const passColorClass =
@@ -23,7 +28,7 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
       className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4"
     >
       {/* KPI 1: Total Pipeline Value — Exact USD Accent Figure */}
-      <div className="ieds-kpi-stagger flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
+      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
         <div className="text-xs font-medium text-[var(--text-secondary)]">
           Total pipeline value
         </div>
@@ -39,7 +44,7 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
       </div>
 
       {/* KPI 2: Active CNC Batches */}
-      <div className="ieds-kpi-stagger flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
+      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
         <div className="text-xs font-medium text-[var(--text-secondary)]">
           Active CNC batches
         </div>
@@ -54,14 +59,15 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
                 : "text-[var(--text-primary)]"
             }`}
           >
-            {formatInteger(metrics.total_cnc_units_busy)} of 2
+            {formatInteger(metrics.total_cnc_units_busy)} of{" "}
+            {formatInteger(metrics.total_cnc_units_count)}
           </span>{" "}
           5-axis CNC cells running
         </div>
       </div>
 
       {/* KPI 3: AS9100 Pass Rate */}
-      <div className="ieds-kpi-stagger flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
+      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
         <div className="text-xs font-medium text-[var(--text-secondary)]">
           AS9100 pass rate
         </div>
@@ -78,7 +84,7 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
       </div>
 
       {/* KPI 4: Pending ITAR Clearances */}
-      <div className="ieds-kpi-stagger flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
+      <div className="flex flex-col justify-between gap-3 rounded-[14px] border border-[var(--hairline)] bg-[var(--surface-card)] p-5 shadow-[var(--shadow-sm)]">
         <div className="text-xs font-medium text-[var(--text-secondary)]">
           Pending ITAR clearances
         </div>
@@ -91,7 +97,7 @@ export function KpiGrid({ metrics }: { metrics: DashboardMetrics }) {
               <span
                 className={`font-mono-tabular font-medium ${itarDeltaColorClass}`}
               >
-                {formatInteger(metrics.itar_holds_count)} partner hold
+                {formatPlural(metrics.itar_holds_count, "partner hold")}
               </span>{" "}
               · DDTC required
             </>

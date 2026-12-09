@@ -187,28 +187,31 @@ const TONE_META: Record<
   ToastTone,
   {
     icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-    accentBar: string;
+    iconSurface: string;
     iconColor: string;
   }
 > = {
   success: {
     icon: CheckCircle2,
-    accentBar: "bg-[var(--status-pass-dot)]",
+    iconSurface:
+      "bg-[var(--status-pass-bg)] border-[var(--status-pass-border)]",
     iconColor: "text-[var(--status-pass)]",
   },
   warning: {
     icon: AlertTriangle,
-    accentBar: "bg-[var(--status-warn-dot)]",
+    iconSurface:
+      "bg-[var(--status-warn-bg)] border-[var(--status-warn-border)]",
     iconColor: "text-[var(--status-warn)]",
   },
   error: {
     icon: XCircle,
-    accentBar: "bg-[var(--status-fail-dot)]",
+    iconSurface:
+      "bg-[var(--status-fail-bg)] border-[var(--status-fail-border)]",
     iconColor: "text-[var(--status-fail)]",
   },
   info: {
     icon: Info,
-    accentBar: "bg-[var(--accent)]",
+    iconSurface: "bg-[var(--accent-soft)] border-[var(--accent-border)]",
     iconColor: "text-[var(--accent)]",
   },
 };
@@ -252,6 +255,18 @@ export function Toaster() {
         setHovered(false);
         store.resumeAll();
       }}
+      onFocusCapture={() => {
+        setHovered(true);
+        store.pauseAll();
+      }}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          if (!hoverRef.current) {
+            setHovered(false);
+            store.resumeAll();
+          }
+        }
+      }}
       className="pointer-events-none fixed bottom-5 right-5 z-[60] flex w-[calc(100vw-2.5rem)] max-w-[380px] flex-col-reverse gap-2.5"
     >
       {items.map((item, idx) => {
@@ -273,18 +288,19 @@ export function Toaster() {
                 ? { transform: collapsedTransform }
                 : undefined
             }
-            className="ieds-toast pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-card)] px-4 py-3 text-[var(--text-primary)] shadow-[var(--shadow-float)]"
+            className="ieds-toast pointer-events-auto relative flex items-start gap-3 rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-card)] px-3.5 py-3 text-[var(--text-primary)] shadow-[var(--shadow-float)]"
           >
             <span
               aria-hidden="true"
-              className={`absolute inset-y-0 left-0 w-[3px] ${meta.accentBar}`}
-            />
-            <Icon
-              aria-hidden="true"
-              className={`h-4 w-4 shrink-0 mt-0.5 ${meta.iconColor}`}
-              strokeWidth={1.5}
-            />
-            <div className="min-w-0 flex-1 pr-2">
+              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border ${meta.iconSurface}`}
+            >
+              <Icon
+                aria-hidden="true"
+                className={`h-3.5 w-3.5 ${meta.iconColor}`}
+                strokeWidth={1.75}
+              />
+            </span>
+            <div className="min-w-0 flex-1 pr-1">
               <div className="text-[13px] font-medium leading-snug text-[var(--text-primary)]">
                 {item.title}
               </div>
@@ -298,7 +314,7 @@ export function Toaster() {
               type="button"
               onClick={() => store.dismiss(item.id)}
               aria-label="Dismiss notification"
-              className="ieds-press -mr-1 -mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+              className="ieds-press ieds-touch-target -mr-1 -mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
             >
               <X aria-hidden="true" className="h-3.5 w-3.5" strokeWidth={1.5} />
             </button>

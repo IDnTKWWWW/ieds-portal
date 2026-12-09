@@ -426,9 +426,10 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
   const activeBatches = db.production_batches.filter(
     (b) => b.status === "IN_PROGRESS" || b.status === "QUEUED"
   );
-  const busyCncCount = db.equipment_assets.filter(
-    (e) => e.asset_type === "CNC_MILL" && e.status === "BUSY"
-  ).length;
+  const cncAssets = db.equipment_assets.filter(
+    (e) => e.asset_type === "CNC_MILL"
+  );
+  const busyCncCount = cncAssets.filter((e) => e.status === "BUSY").length;
 
   const totalTests = db.live_fire_tests.length;
   const passedTests = db.live_fire_tests.filter((t) => t.as9100_pass).length;
@@ -449,6 +450,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     total_contracts_count: db.contracts.length,
     active_cnc_batches_count: activeBatches.length,
     total_cnc_units_busy: busyCncCount,
+    total_cnc_units_count: cncAssets.length,
     as9100_pass_rate_pct: passRatePct,
     as9100_passed_count: passedTests,
     as9100_total_tests: totalTests,

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { useDialogFocus } from "@/lib/use-dialog-focus";
 
 interface TacticalModalProps {
   open: boolean;
@@ -12,15 +13,6 @@ interface TacticalModalProps {
   maxWidthClass?: string;
   children: React.ReactNode;
 }
-
-const FOCUSABLE_SELECTOR = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  "[tabindex]:not([tabindex='-1'])",
-].join(", ");
 
 export function TacticalModal({
   open,
@@ -34,7 +26,6 @@ export function TacticalModal({
   const titleId = useId();
   const descId = useId();
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [rendered, setRendered] = useState(open);
 
   if (open && !rendered) {
@@ -54,63 +45,11 @@ export function TacticalModal({
     }
   }, [open, rendered]);
 
-  useEffect(() => {
-    if (!open) return;
-
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const focusTimer = window.setTimeout(() => {
-      const panel = panelRef.current;
-      if (!panel) return;
-      const firstFocusable = panel.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-      (firstFocusable ?? panel).focus({ preventScroll: true });
-    }, 20);
-
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-        return;
-      }
-
-      if (e.key === "Tab" && panelRef.current) {
-        const focusables = Array.from(
-          panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
-        ).filter((el) => el.offsetParent !== null);
-
-        if (focusables.length === 0) {
-          e.preventDefault();
-          return;
-        }
-
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const current = document.activeElement;
-
-        if (e.shiftKey && (current === first || current === panelRef.current)) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && current === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    }
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = prevOverflow;
-      previousFocusRef.current?.focus?.({ preventScroll: true });
-    };
-  }, [open, onClose]);
+  useDialogFocus({
+    open,
+    onClose,
+    containerRef: panelRef,
+  });
 
   if (!rendered) return null;
 
@@ -135,20 +74,22 @@ export function TacticalModal({
       >
         <div className="flex items-start justify-between gap-4 border-b border-[var(--hairline)] bg-[var(--surface-card)] px-6 py-4">
           <div className="min-w-0">
-            {badge && (
-              <div
-                translate="no"
-                className="font-mono-tabular text-xs font-medium text-[var(--accent)]"
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                id={titleId}
+                className="text-base font-medium leading-snug text-[var(--text-primary)]"
               >
-                {badge}
-              </div>
-            )}
-            <h2
-              id={titleId}
-              className="mt-0.5 text-base font-medium leading-snug text-[var(--text-primary)]"
-            >
-              {title}
-            </h2>
+                {title}
+              </h2>
+              {badge && (
+                <span
+                  translate="no"
+                  className="inline-flex items-center rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-raised)] px-2 py-0.5 font-mono-tabular text-[11px] font-medium text-[var(--text-secondary)]"
+                >
+                  {badge}
+                </span>
+              )}
+            </div>
             {subtitle && (
               <p
                 id={descId}
@@ -162,7 +103,7 @@ export function TacticalModal({
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="ieds-press -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+            className="ieds-press ieds-touch-target -mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
           >
             <X aria-hidden="true" className="h-4 w-4" strokeWidth={1.5} />
           </button>

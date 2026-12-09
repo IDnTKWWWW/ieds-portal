@@ -9,7 +9,7 @@
   --hairline-strong: rgba(17, 24, 39, 0.16);
   --text-primary: #111827;
   --text-secondary: #4b5565;
-  --text-muted: #636c7e;
+  --text-muted: #576071;
 
   /* Quiet Ink Graphite Chrome Ramp (Top Bar & Sidebar) */
   --chrome-deep: #07080d;
@@ -20,7 +20,7 @@
   --chrome-hairline-strong: rgba(238, 240, 245, 0.15);
   --chrome-text-primary: #eef0f5;
   --chrome-text-secondary: #a3a9b8;
-  --chrome-text-muted: #7a8296;
+  --chrome-text-muted: #8c95aa;
 
   /* Calibrated Ink Dark Instrument Scope Ramp (Telemetry & Oscilloscope Moments) */
   --scope-bg: #0b0d14;
@@ -83,6 +83,100 @@ body {
   background-color: var(--surface-page);
   color: var(--text-primary);
   font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  caret-color: var(--accent);
+  scrollbar-color: rgba(17, 24, 39, 0.22) transparent;
+}
+
+::selection {
+  background-color: rgba(11, 19, 84, 0.16);
+  color: var(--text-primary);
+}
+
+.ieds-scope-deck ::selection,
+aside ::selection {
+  background-color: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+}
+
+.ieds-scope-deck,
+aside {
+  caret-color: #38bdf8;
+  scrollbar-color: rgba(238, 240, 245, 0.18) transparent;
+}
+
+a {
+  text-underline-offset: 0.18em;
+}
+
+h1,
+h2 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+/* Calibrated Operate-mode fixed rem role scale */
+.ieds-h1 {
+  font-size: 1.625rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.ieds-h2 {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+
+.ieds-display {
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ieds-dark-copy {
+  letter-spacing: 0.01em;
+  line-height: 1.5;
+}
+
+/* Flush hairline metrology decks & unified metric rails */
+.ieds-scope-deck {
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--scope-hairline);
+  background-color: var(--scope-bg);
+  color: var(--chrome-text-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.ieds-metric-rail {
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--hairline);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Coarse-pointer 44x44px hit-area expansion without desktop visual bloat */
+.ieds-touch-target {
+  position: relative;
+}
+
+@media (pointer: coarse) {
+  .ieds-touch-target::before {
+    content: "";
+    position: absolute;
+    inset: -6px;
+    min-width: 44px;
+    min-height: 44px;
+    margin: auto;
+  }
 }
 
 button,
@@ -214,29 +308,27 @@ h6 {
   overflow: hidden;
 }
 
-/* Subtle KPI Load Stagger (Single Calm Entrance, 40ms step) */
-@keyframes iedsFadeRise {
-  from {
+/* Command Palette (Crisp top-anchored dialog entrance, never scale(0)) */
+.ieds-palette-panel {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transform-origin: top center;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 180ms var(--ease-out);
+
+  @starting-style {
     opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: scale(0.98) translateY(-6px);
   }
 }
 
-.ieds-kpi-stagger {
-  animation: iedsFadeRise 280ms var(--ease-out) both;
-}
-.ieds-kpi-stagger:nth-child(2) {
-  animation-delay: 40ms;
-}
-.ieds-kpi-stagger:nth-child(3) {
-  animation-delay: 80ms;
-}
-.ieds-kpi-stagger:nth-child(4) {
-  animation-delay: 120ms;
+.ieds-palette-panel[data-state="closed"] {
+  opacity: 0;
+  transform: scale(0.985) translateY(-4px);
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 140ms var(--ease-out);
 }
 
 /* Centered Modal (Asymmetric 220ms enter / 160ms exit, never scale(0)) */
@@ -447,6 +539,8 @@ h6 {
 
   .ieds-modal-panel,
   .ieds-modal-panel[data-state="closed"],
+  .ieds-palette-panel,
+  .ieds-palette-panel[data-state="closed"],
   .ieds-popover-up,
   .ieds-toast,
   .ieds-toast[data-closing="true"] {
@@ -465,7 +559,6 @@ h6 {
   }
 
   .ieds-live-dot,
-  .ieds-kpi-stagger,
   .animate-pulse,
   .animate-ping {
     animation: none !important;

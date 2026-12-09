@@ -259,3 +259,42 @@ export function mapStageToFiveSteps(stage: ContractStage): VisualPipelineStep[] 
     return { ...tpl, state };
   });
 }
+
+export function routeForContractStage(
+  stage: ContractStage,
+  contractId: string
+): string {
+  const encoded = encodeURIComponent(contractId);
+  switch (stage) {
+    case "BID_SUBMITTED":
+      return "/contracts";
+    case "CONTRACT_AWARDED":
+      return `/engineering?contract=${encoded}`;
+    case "DESIGN_VERIFIED":
+      return "/manufacturing";
+    case "FABRICATED":
+      return `/qa-testing?contract=${encoded}`;
+    case "AS9100_CERTIFIED":
+    case "ITAR_DISPATCHED":
+      return `/itar-compliance?contract=${encoded}`;
+  }
+}
+
+export function routeForGateStep(
+  stepNumber: 1 | 2 | 3 | 4 | 5,
+  contractId: string
+): string {
+  const encoded = encodeURIComponent(contractId);
+  switch (stepNumber) {
+    case 1:
+      return "/contracts";
+    case 2:
+      return `/engineering?contract=${encoded}`;
+    case 3:
+      return "/manufacturing";
+    case 4:
+      return `/qa-testing?contract=${encoded}`;
+    case 5:
+      return `/itar-compliance?contract=${encoded}`;
+  }
+}

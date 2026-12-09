@@ -77,3 +77,14 @@ export function formatUtcTimestamp(
 export function formatClockUtc(date: Date): string {
   return `${UTC_CLOCK_FORMATTER.format(date)} UTC`;
 }
+
+const PLURAL_RULES = new Intl.PluralRules("en-US");
+
+export function formatPlural(
+  count: number,
+  singular: string,
+  plural = `${singular}s`
+): string {
+  const form = PLURAL_RULES.select(count) === "one" ? singular : plural;
+  return `${formatInteger(count)} ${form}`;
+}
