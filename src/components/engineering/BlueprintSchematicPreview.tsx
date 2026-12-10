@@ -1,6 +1,10 @@
+"use client";
+
 import React from "react";
 import type { BlueprintRecord } from "@/types/ieds";
+import { detectBlueprintPreviewKind } from "@/lib/blueprint-files";
 import { formatInteger } from "@/lib/format";
+import { BlueprintModelViewer } from "@/components/engineering/BlueprintModelViewer";
 
 export function BlueprintSchematicPreview({
   blueprint,
@@ -9,16 +13,30 @@ export function BlueprintSchematicPreview({
   blueprint: BlueprintRecord;
   flush?: boolean;
 }) {
-  const isImageDataUrl =
-    typeof blueprint.file_url === "string" &&
-    (blueprint.file_url.startsWith("data:image/") ||
-      blueprint.file_url.startsWith("blob:"));
+  const previewKind = detectBlueprintPreviewKind(
+    blueprint.file_url,
+    blueprint.cad_format
+  );
+
+  if (
+    (previewKind === "glb" || previewKind === "obj") &&
+    blueprint.file_url
+  ) {
+    return (
+      <BlueprintModelViewer
+        blueprint={blueprint}
+        modelUrl={blueprint.file_url}
+        format={previewKind}
+        flush={flush}
+      />
+    );
+  }
 
   const frameClass = flush
     ? "bg-[var(--scope-bg)] text-[var(--chrome-text-primary)]"
     : "overflow-hidden rounded-[10px] border border-[var(--scope-hairline)] bg-[var(--scope-bg)] text-[var(--chrome-text-primary)]";
 
-  if (isImageDataUrl && blueprint.file_url) {
+  if (previewKind === "image" && blueprint.file_url) {
     return (
       <div className={frameClass}>
         <div className="p-4">

@@ -21,8 +21,7 @@ function rotr(x: number, n: number): number {
   return (x >>> n) | (x << (32 - n));
 }
 
-export function sha256Hex(message: string): string {
-  const bytes = new TextEncoder().encode(message);
+export function sha256BytesHex(bytes: Uint8Array): string {
   const bitLen = bytes.length * 8;
   const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
   const padded = new Uint8Array(paddedLen);
@@ -94,6 +93,10 @@ export function sha256Hex(message: string): string {
   return [h0, h1, h2, h3, h4, h5, h6, h7]
     .map((v) => v.toString(16).padStart(8, "0"))
     .join("");
+}
+
+export function sha256Hex(message: string): string {
+  return sha256BytesHex(new TextEncoder().encode(message));
 }
 
 export function buildAuditPreimage(payload: {

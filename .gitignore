@@ -36,6 +36,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local blueprint binary upload vault (dev fallback when Supabase Storage secret key is unset)
+/.ieds-vault-uploads
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

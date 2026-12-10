@@ -1503,6 +1503,15 @@ export async function getEngineeringModuleData(): Promise<EngineeringModuleData>
   };
 }
 
+const VALID_CAD_FORMATS = new Set([
+  "STEP_AP242",
+  "IGES",
+  "SOLIDWORKS_ASM",
+  "OBJ_MESH",
+  "GLB_MODEL",
+]);
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+
 export async function registerBlueprint(
   actorBadgeId: string,
   input: RegisterBlueprintInput
@@ -1519,11 +1528,25 @@ export async function registerBlueprint(
       error: "Target contract not found.",
     };
   }
+  if (!VALID_CAD_FORMATS.has(input.cad_format)) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Unsupported CAD format. Choose STEP_AP242, SOLIDWORKS_ASM, IGES, OBJ_MESH, or GLB_MODEL.",
+    };
+  }
   if (!code || !title || !materialSpec) {
     return {
       ok: false,
       code: "VALIDATION_ERROR",
       error: "Blueprint code, title, and material specification are required.",
+    };
+  }
+  if (input.file_url && input.file_url.length > 2048) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Blueprint attachment URL exceeds storage reference limit. Upload files via the binary storage endpoint instead of inline data URIs.",
     };
   }
   if (
@@ -1580,10 +1603,16 @@ export async function registerBlueprint(
       }
 
       const now = new Date().toISOString();
+      const verifiedFileSha256 =
+        typeof input.file_sha256 === "string" &&
+        SHA256_HEX_RE.test(input.file_sha256.trim())
+          ? input.file_sha256.trim().toLowerCase()
+          : null;
       const checksumSource =
         input.file_hash_payload && input.file_hash_payload.length > 0
           ? `${code}|${revision}|${input.file_hash_payload}`
           : `${code}|${revision}|${title}|${input.caliber_mm}|${input.mass_grams}`;
+      const finalChecksum = verifiedFileSha256 ?? sha256Hex(checksumSource);
 
       const inserted = await client.query(
         `INSERT INTO blueprints (
@@ -1602,7 +1631,7 @@ export async function registerBlueprint(
           input.mass_grams,
           materialSpec,
           auth.actor.id,
-          sha256Hex(checksumSource),
+          finalChecksum,
           input.file_url,
           now,
         ]

@@ -31,6 +31,13 @@ export type PartnerType =
   | "PRIME_CONTRACTOR"
   | "PRIVATE_RESEARCH";
 
+export type BlueprintCadFormat =
+  | "STEP_AP242"
+  | "IGES"
+  | "SOLIDWORKS_ASM"
+  | "OBJ_MESH"
+  | "GLB_MODEL";
+
 export type BlueprintStatus = "DRAFT" | "SIMULATING" | "VERIFIED" | "REJECTED";
 
 export type InventoryCategory =
@@ -140,7 +147,7 @@ export interface BlueprintRecord {
   blueprint_code: string;
   title: string;
   revision: string;
-  cad_format: "STEP_AP242" | "IGES" | "SOLIDWORKS_ASM";
+  cad_format: BlueprintCadFormat;
   caliber_mm: number;
   mass_grams: number;
   material_spec: string;
@@ -428,12 +435,14 @@ export interface RegisterBlueprintInput {
   blueprint_code: string;
   title: string;
   revision: string;
-  cad_format: "STEP_AP242" | "IGES" | "SOLIDWORKS_ASM";
+  cad_format: BlueprintCadFormat;
   caliber_mm: number;
   mass_grams: number;
   material_spec: string;
   file_url: string | null;
   file_hash_payload?: string;
+  /** Exact 64-char hex FIPS 180-4 SHA-256 digest of the uploaded binary file bytes. */
+  file_sha256?: string;
 }
 
 export interface SaveSimulationInput {
