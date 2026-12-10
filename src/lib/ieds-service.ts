@@ -26,6 +26,7 @@ import type {
   ContractStage,
   DashboardMetrics,
   DashboardSnapshot,
+  DeletedDraftBlueprintResult,
   EngineeringModuleData,
   EquipmentAssetRecord,
   InfrastructureNodeHealth,
@@ -86,6 +87,7 @@ import {
   readSignedSessionCookie,
   setSignedSessionCookie,
 } from "@/lib/session";
+import { deleteStoredBlueprintFileBestEffort } from "@/lib/blueprint-storage";
 import {
   DEMO_CAC_PIN,
   INFRASTRUCTURE_HEALTH_SEED,
@@ -1660,6 +1662,165 @@ export async function registerBlueprint(
     }
     throw err;
   }
+}
+
+export async function deleteDraftBlueprint(
+  actorBadgeId: string,
+  blueprintId: string
+): Promise<ServiceResult<DeletedDraftBlueprintResult>> {
+  if (!isValidUuid(blueprintId)) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Invalid blueprint identifier.",
+    };
+  }
+
+  const txOutcome = await withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "LEAD_ENGINEER",
+    ]);
+    if (!auth.ok) {
+      return {
+        result: {
+          ok: false as const,
+          code: "FORBIDDEN" as const,
+          error: auth.error,
+        },
+        orphanFileUrl: null as string | null,
+      };
+    }
+
+    const bpRes = await client.query(
+      "SELECT * FROM blueprints WHERE id = $1 FOR UPDATE",
+      [blueprintId]
+    );
+    if (bpRes.rows.length === 0) {
+      return {
+        result: {
+          ok: false as const,
+          code: "NOT_FOUND" as const,
+          error: "Blueprint not found.",
+        },
+        orphanFileUrl: null as string | null,
+      };
+    }
+    const blueprint = mapBlueprintRow(bpRes.rows[0]);
+
+    const cRes = await client.query<{
+      id: string;
+      contract_number: string;
+      stage: ContractStage;
+    }>(
+      "SELECT id, contract_number, stage FROM contracts WHERE id = $1 LIMIT 1",
+      [blueprint.contract_id]
+    );
+    const parentContract = cRes.rows[0] ?? null;
+    if (parentContract?.stage === "ITAR_DISPATCHED") {
+      return {
+        result: {
+          ok: false as const,
+          code: "STAGE_GATE_VIOLATION" as const,
+          error: `Contract ${parentContract.contract_number} is sealed at ITAR_DISPATCHED; blueprints cannot be removed.`,
+        },
+        orphanFileUrl: null as string | null,
+      };
+    }
+
+    if (blueprint.verification_status !== "DRAFT") {
+      return {
+        result: {
+          ok: false as const,
+          code: "STAGE_GATE_VIOLATION" as const,
+          error: `Only DRAFT blueprints can be removed (${blueprint.blueprint_code} is ${blueprint.verification_status}).`,
+        },
+        orphanFileUrl: null as string | null,
+      };
+    }
+
+    const refRes = await client.query<{
+      batch_cnt: number;
+      sim_cnt: number;
+    }>(
+      `SELECT
+         (SELECT COUNT(*)::int FROM production_batches WHERE blueprint_id = $1) AS batch_cnt,
+         (SELECT COUNT(*)::int FROM ballistic_simulations WHERE blueprint_id = $1) AS sim_cnt`,
+      [blueprint.id]
+    );
+    const batchCount = Number(refRes.rows[0]?.batch_cnt ?? 0);
+    const simCount = Number(refRes.rows[0]?.sim_cnt ?? 0);
+
+    if (batchCount > 0) {
+      return {
+        result: {
+          ok: false as const,
+          code: "STAGE_GATE_VIOLATION" as const,
+          error: `Cannot remove ${blueprint.blueprint_code}: referenced by ${batchCount} CNC production batch${batchCount === 1 ? "" : "es"}.`,
+        },
+        orphanFileUrl: null as string | null,
+      };
+    }
+    if (simCount > 0) {
+      return {
+        result: {
+          ok: false as const,
+          code: "STAGE_GATE_VIOLATION" as const,
+          error: `Cannot remove ${blueprint.blueprint_code}: referenced by ${simCount} recorded ballistic simulation${simCount === 1 ? "" : "s"}.`,
+        },
+        orphanFileUrl: null as string | null,
+      };
+    }
+
+    await client.query("DELETE FROM blueprints WHERE id = $1", [blueprint.id]);
+
+    let orphanFileUrl: string | null = null;
+    if (blueprint.file_url) {
+      const sharedRes = await client.query<{ still_referenced: boolean }>(
+        "SELECT EXISTS(SELECT 1 FROM blueprints WHERE file_url = $1) AS still_referenced",
+        [blueprint.file_url]
+      );
+      if (!sharedRes.rows[0]?.still_referenced) {
+        orphanFileUrl = blueprint.file_url;
+      }
+    }
+
+    const contractLabel = parentContract
+      ? `${parentContract.contract_number} (${blueprint.contract_id})`
+      : blueprint.contract_id;
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "BLUEPRINT_DRAFT_REMOVED",
+      entity_table: "blueprints",
+      entity_id: blueprint.id,
+      severity: "WARNING",
+      details: `Removed DRAFT blueprint ${blueprint.blueprint_code} (${blueprint.revision}, "${blueprint.title}") from contract ${contractLabel} [SHA256:${blueprint.sha256_checksum}].`,
+      ip_source: "SIPR-10.42.2.24",
+    });
+
+    return {
+      result: {
+        ok: true as const,
+        data: {
+          id: blueprint.id,
+          contract_id: blueprint.contract_id,
+          blueprint_code: blueprint.blueprint_code,
+          revision: blueprint.revision,
+          title: blueprint.title,
+          sha256_checksum: blueprint.sha256_checksum,
+        },
+        audit_id: audit.id,
+      },
+      orphanFileUrl,
+    };
+  });
+
+  // Post-commit best-effort orphaned binary cleanup (never fails the response)
+  if (txOutcome.result.ok && txOutcome.orphanFileUrl) {
+    await deleteStoredBlueprintFileBestEffort(txOutcome.orphanFileUrl);
+  }
+
+  return txOutcome.result;
 }
 
 export async function saveBallisticSimulation(

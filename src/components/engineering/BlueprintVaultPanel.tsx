@@ -1,7 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
-import { Check, Copy, FileCode2, FilePlus2, Fingerprint } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import {
+  Check,
+  Copy,
+  FileCode2,
+  FilePlus2,
+  Fingerprint,
+  Trash2,
+} from "lucide-react";
 import type { BlueprintRecord, BlueprintStatus } from "@/types/ieds";
 import { formatInteger } from "@/lib/format";
 import { StatusBadge } from "@/components/shared/StatusBadge";
@@ -16,6 +23,8 @@ interface BlueprintVaultPanelProps {
   selectedBlueprintId: string | null;
   onSelectBlueprint: (id: string) => void;
   onOpenUploadModal: () => void;
+  onDeleteDraftBlueprint?: (blueprint: BlueprintRecord) => Promise<void>;
+  deletingBlueprintId?: string | null;
   canWrite: boolean;
   isSealed: boolean;
 }
@@ -34,10 +43,24 @@ export function BlueprintVaultPanel({
   selectedBlueprintId,
   onSelectBlueprint,
   onOpenUploadModal,
+  onDeleteDraftBlueprint,
+  deletingBlueprintId = null,
   canWrite,
   isSealed,
 }: BlueprintVaultPanelProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmingKey, setConfirmingKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmingKey) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !deletingBlueprintId) {
+        setConfirmingKey(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [confirmingKey, deletingBlueprintId]);
 
   const selectedBlueprint =
     blueprints.find((b) => b.id === selectedBlueprintId) ??
@@ -209,32 +232,108 @@ export function BlueprintVaultPanel({
                     {`SHA-256 ${bp.sha256_checksum.slice(0, 16)}…`}
                   </span>
 
-                  <button
-                    type="button"
-                    onClick={() => handleCopyChecksum(bp)}
-                    aria-label={`Copy SHA-256 checksum for ${bp.blueprint_code}`}
-                    className="ieds-press ieds-touch-target inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer shrink-0"
-                  >
-                    {copiedId === bp.id ? (
-                      <>
-                        <Check
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 text-[var(--status-pass)]"
-                          strokeWidth={1.75}
-                        />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5"
-                          strokeWidth={1.5}
-                        />
-                        Copy hash
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {(() => {
+                      const canRemoveDraft =
+                        bp.verification_status === "DRAFT" &&
+                        canWrite &&
+                        !isSealed &&
+                        Boolean(onDeleteDraftBlueprint);
+                      const rowConfirmKey = `${contractNumber}:${bp.id}`;
+                      const isConfirming =
+                        canRemoveDraft && confirmingKey === rowConfirmKey;
+                      const isDeletingThis = deletingBlueprintId === bp.id;
+                      const isAnyDeleting = Boolean(deletingBlueprintId);
+
+                      if (isConfirming) {
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isAnyDeleting}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                if (!onDeleteDraftBlueprint) return;
+                                await onDeleteDraftBlueprint(bp);
+                                setConfirmingKey((prev) =>
+                                  prev === rowConfirmKey ? null : prev
+                                );
+                              }}
+                              aria-label={`Confirm removal of draft blueprint ${bp.blueprint_code}`}
+                              className="ieds-press ieds-touch-target inline-flex items-center rounded-[6px] bg-[#E5484D] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#DC2626] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5484D] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0 transition-colors"
+                            >
+                              {isDeletingThis ? "Removing…" : "Confirm"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isAnyDeleting}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmingKey(null);
+                              }}
+                              className="ieds-press ieds-touch-target inline-flex items-center rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0 transition-colors"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        );
+                      }
+
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleCopyChecksum(bp);
+                            }}
+                            aria-label={`Copy SHA-256 checksum for ${bp.blueprint_code}`}
+                            className="ieds-press ieds-touch-target inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--surface-raised)] hover:text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer shrink-0"
+                          >
+                            {copiedId === bp.id ? (
+                              <>
+                                <Check
+                                  aria-hidden="true"
+                                  className="h-3.5 w-3.5 text-[var(--status-pass)]"
+                                  strokeWidth={1.75}
+                                />
+                                Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy
+                                  aria-hidden="true"
+                                  className="h-3.5 w-3.5"
+                                  strokeWidth={1.5}
+                                />
+                                Copy hash
+                              </>
+                            )}
+                          </button>
+
+                          {canRemoveDraft && (
+                            <button
+                              type="button"
+                              disabled={isAnyDeleting}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmingKey(rowConfirmKey);
+                              }}
+                              aria-label={`Remove draft blueprint ${bp.blueprint_code}`}
+                              className="ieds-press ieds-touch-target inline-flex items-center gap-1 rounded-[6px] px-2 py-1 text-[11px] font-medium text-[var(--text-muted)] hover:bg-[var(--status-fail-bg)] hover:text-[#E5484D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E5484D] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer shrink-0 transition-colors"
+                            >
+                              <Trash2
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5"
+                                strokeWidth={1.5}
+                              />
+                              Remove
+                            </button>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
                 </div>
               </li>
             );

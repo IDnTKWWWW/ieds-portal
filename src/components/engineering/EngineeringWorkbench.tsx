@@ -24,6 +24,8 @@ import {
   formatShortId,
 } from "@/lib/format";
 import type {
+  BlueprintRecord,
+  DeletedDraftBlueprintResult,
   EngineeringModuleData,
   RegisterBlueprintInput,
   SaveSimulationInput,
@@ -50,6 +52,9 @@ function EngineeringWorkbenchInner() {
   const [isRetrying, setIsRetrying] = useState(false);
 
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [deletingBlueprintId, setDeletingBlueprintId] = useState<string | null>(
+    null
+  );
   const [isSavingSim, setIsSavingSim] = useState(false);
   const [isVerifyingGate, setIsVerifyingGate] = useState(false);
 
@@ -224,6 +229,76 @@ function EngineeringWorkbenchInner() {
         err,
         "Unable to register blueprint due to a database error."
       );
+    }
+  }
+
+  async function handleDeleteDraftBlueprint(bp: BlueprintRecord) {
+    if (!user) return;
+    setDeletingBlueprintId(bp.id);
+    try {
+      const response = await fetch(
+        `/api/blueprints/${encodeURIComponent(bp.id)}`,
+        { method: "DELETE" }
+      );
+      const payload = (await response.json().catch(() => ({
+        ok: false,
+        error: "Invalid server response while removing draft blueprint.",
+      }))) as
+        | { ok: true; data: DeletedDraftBlueprintResult; audit_id: string }
+        | { ok: false; error?: string };
+
+      if (!response.ok || !payload.ok) {
+        toast.error(
+          "Unable to remove draft blueprint",
+          (!payload.ok && payload.error) ||
+            `Removal rejected (HTTP ${response.status}).`
+        );
+        return;
+      }
+
+      const wasActive =
+        activeBlueprint?.id === bp.id || urlBlueprintId === bp.id;
+      const next = await getEngineeringModuleData();
+
+      if (wasActive) {
+        // getEngineeringModuleData() orders blueprints by created_at ASC;
+        // prefer VERIFIED, else pick newest remaining revision explicitly.
+        const remaining = next.blueprints.filter(
+          (item) => item.contract_id === bp.contract_id
+        );
+        const verifiedFallback = remaining.find(
+          (item) => item.verification_status === "VERIFIED"
+        );
+        const newestFallback =
+          remaining.length > 0
+            ? remaining.reduce((latest, cur) =>
+                Date.parse(cur.created_at) >= Date.parse(latest.created_at)
+                  ? cur
+                  : latest
+              )
+            : null;
+        const nextSelection = verifiedFallback ?? newestFallback;
+        updateParams({
+          contract: bp.contract_id,
+          blueprint: nextSelection?.id ?? null,
+        });
+      }
+
+      setData(next);
+      toast.success(
+        `Removed draft ${payload.data.blueprint_code} (${payload.data.revision})`,
+        `Audit ${payload.audit_id}`
+      );
+    } catch (err) {
+      toast.error(
+        "Unable to remove draft blueprint",
+        extractErrorMessage(
+          err,
+          "Failed to remove draft blueprint due to a network or database error."
+        )
+      );
+    } finally {
+      setDeletingBlueprintId(null);
     }
   }
 
@@ -516,6 +591,8 @@ function EngineeringWorkbenchInner() {
                   })
                 }
                 onOpenUploadModal={() => setUploadModalOpen(true)}
+                onDeleteDraftBlueprint={handleDeleteDraftBlueprint}
+                deletingBlueprintId={deletingBlueprintId}
                 canWrite={canWrite}
                 isSealed={isSealed}
               />

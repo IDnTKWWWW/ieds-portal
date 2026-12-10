@@ -445,6 +445,15 @@ export interface RegisterBlueprintInput {
   file_sha256?: string;
 }
 
+export interface DeletedDraftBlueprintResult {
+  id: string;
+  contract_id: string;
+  blueprint_code: string;
+  revision: string;
+  title: string;
+  sha256_checksum: string;
+}
+
 export interface SaveSimulationInput {
   blueprint_id: string;
   equipment_asset_id?: string;

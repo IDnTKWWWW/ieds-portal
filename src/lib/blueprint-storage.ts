@@ -20,7 +20,9 @@ export const LOCAL_BLUEPRINT_VAULT_DIR = path.join(
 
 const SAFE_LOCAL_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{2,140}$/;
 
-export async function authorizeBlueprintUpload(): Promise<
+export async function authorizeBlueprintEngineer(
+  actionVerb = "upload classified blueprints"
+): Promise<
   | { ok: true; actor: SafeUserProfile }
   | { ok: false; status: 401 | 403; error: string }
 > {
@@ -29,7 +31,7 @@ export async function authorizeBlueprintUpload(): Promise<
     return {
       ok: false,
       status: 401,
-      error: "Active CAC session required to upload classified blueprints.",
+      error: `Active CAC session required to ${actionVerb}.`,
     };
   }
 
@@ -49,10 +51,17 @@ export async function authorizeBlueprintUpload(): Promise<
     return {
       ok: false,
       status: 403,
-      error: `RBAC_DENIED: ${actor.role} cannot upload BP2 blueprints (requires LEAD_ENGINEER or ADMIN).`,
+      error: `RBAC_DENIED: ${actor.role} cannot ${actionVerb} (requires LEAD_ENGINEER or ADMIN).`,
     };
   }
   return { ok: true, actor };
+}
+
+export async function authorizeBlueprintUpload(): Promise<
+  | { ok: true; actor: SafeUserProfile }
+  | { ok: false; status: 401 | 403; error: string }
+> {
+  return authorizeBlueprintEngineer("upload classified blueprints");
 }
 
 export interface SupabaseStorageConfig {
@@ -174,4 +183,138 @@ export async function readLocalBlueprintFile(
   } catch {
     return null;
   }
+}
+
+const LOCAL_FILE_URL_PREFIX = "/api/blueprints/files/";
+
+function extractLocalBlueprintKey(fileUrl: string): string | null {
+  if (!fileUrl.startsWith(LOCAL_FILE_URL_PREFIX)) return null;
+  const raw = fileUrl.slice(LOCAL_FILE_URL_PREFIX.length).split("?")[0]?.split("#")[0] ?? "";
+  if (!raw || raw.includes("/")) return null;
+  try {
+    const decoded = decodeURIComponent(raw);
+    if (!SAFE_LOCAL_KEY_RE.test(decoded) || !isAllowedBlueprintFilename(decoded)) {
+      return null;
+    }
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+function extractSupabaseStorageObjectPath(
+  fileUrl: string,
+  config: SupabaseStorageConfig
+): string | null {
+  try {
+    const parsedFile = new URL(fileUrl);
+    const parsedBase = new URL(config.url);
+    if (parsedFile.origin !== parsedBase.origin) return null;
+
+    const bucketEncoded = encodeURIComponent(config.bucket);
+    const prefixes = [
+      `/storage/v1/object/public/${bucketEncoded}/`,
+      `/storage/v1/object/authenticated/${bucketEncoded}/`,
+      `/storage/v1/object/sign/${bucketEncoded}/`,
+    ];
+
+    const matchedPrefix = prefixes.find((p) =>
+      parsedFile.pathname.startsWith(p)
+    );
+    if (!matchedPrefix) return null;
+
+    const rawRemainder = parsedFile.pathname.slice(matchedPrefix.length);
+    if (!rawRemainder) return null;
+
+    const segments = rawRemainder.split("/").map((seg) => decodeURIComponent(seg));
+    if (
+      segments.some(
+        (seg) => !seg || seg === "." || seg === ".." || seg.includes("\\")
+      )
+    ) {
+      return null;
+    }
+    return segments.join("/");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Best-effort removal of an orphaned blueprint binary from either the local
+ * `.ieds-vault-uploads/` directory or the configured Supabase Storage bucket.
+ * Never throws: already-missing files and transient storage errors are logged
+ * as warnings so committed DB deletions always succeed cleanly.
+ */
+export async function deleteStoredBlueprintFileBestEffort(
+  fileUrl: string
+): Promise<{ deleted: boolean; target: "local" | "supabase" | "skipped" }> {
+  const trimmed = fileUrl.trim();
+  if (!trimmed) {
+    return { deleted: false, target: "skipped" };
+  }
+
+  // 1. Local dev multipart vault (`/api/blueprints/files/<key>`)
+  const localKey = extractLocalBlueprintKey(trimmed);
+  if (localKey) {
+    const target = path.join(LOCAL_BLUEPRINT_VAULT_DIR, localKey);
+    const resolved = path.resolve(target);
+    const vaultRoot = path.resolve(LOCAL_BLUEPRINT_VAULT_DIR);
+    if (!resolved.startsWith(vaultRoot + path.sep)) {
+      return { deleted: false, target: "skipped" };
+    }
+    try {
+      await fs.unlink(resolved);
+      return { deleted: true, target: "local" };
+    } catch (err) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code)
+          : "";
+      if (code !== "ENOENT") {
+        console.warn(
+          `[IEDS Blueprint Storage] Failed to unlink local file ${localKey}:`,
+          err instanceof Error ? err.message : err
+        );
+      }
+      return { deleted: false, target: "local" };
+    }
+  }
+
+  // 2. Supabase Storage (`blueprints` bucket — public, authenticated, or signed URL)
+  const supabaseConfig = getSupabaseStorageConfig();
+  if (supabaseConfig) {
+    const objectPath = extractSupabaseStorageObjectPath(trimmed, supabaseConfig);
+    if (objectPath) {
+      try {
+        const endpoint = `${supabaseConfig.url}/storage/v1/object/${encodeURIComponent(supabaseConfig.bucket)}`;
+        const res = await fetch(endpoint, {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${supabaseConfig.secretKey}`,
+            apikey: supabaseConfig.secretKey,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ prefixes: [objectPath] }),
+          cache: "no-store",
+        });
+        if (!res.ok && res.status !== 404) {
+          const detail = await res.text().catch(() => "");
+          console.warn(
+            `[IEDS Blueprint Storage] Supabase Storage delete returned ${res.status} for ${objectPath}${detail ? `: ${detail.slice(0, 140)}` : ""}`
+          );
+          return { deleted: false, target: "supabase" };
+        }
+        return { deleted: res.ok, target: "supabase" };
+      } catch (err) {
+        console.warn(
+          `[IEDS Blueprint Storage] Supabase Storage delete failed for ${objectPath}:`,
+          err instanceof Error ? err.message : err
+        );
+        return { deleted: false, target: "supabase" };
+      }
+    }
+  }
+
+  return { deleted: false, target: "skipped" };
 }
