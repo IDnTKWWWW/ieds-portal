@@ -144,6 +144,25 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
   },
 };
 
+export const ROLE_GATE_ORDER: Record<UserRole, number> = {
+  ADMIN: 0,
+  CONTRACTING_DIRECTOR: 1,
+  LEAD_ENGINEER: 2,
+  MFG_TECH: 3,
+  QA_INSPECTOR: 4,
+  ITAR_OFFICER: 5,
+};
+
+export function sortUsersByGateOrder<
+  T extends { role: UserRole; badge_id: string },
+>(users: readonly T[]): T[] {
+  return [...users].sort((a, b) => {
+    const diff =
+      (ROLE_GATE_ORDER[a.role] ?? 99) - (ROLE_GATE_ORDER[b.role] ?? 99);
+    return diff !== 0 ? diff : a.badge_id.localeCompare(b.badge_id);
+  });
+}
+
 export function getRouteAccessForRole(
   role: UserRole,
   route: PortalRoutePath

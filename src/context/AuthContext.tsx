@@ -17,6 +17,7 @@ import {
   switchDemoRole,
 } from "@/lib/ieds-service";
 import { extractErrorMessage } from "@/lib/format";
+import { sortUsersByGateOrder } from "@/lib/rbac";
 
 const LEGACY_STORAGE_KEY = "ieds_active_badge_id_v1";
 
@@ -54,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         listUsers(),
         getActiveSessionUser(),
       ]);
-      setDemoUsers(users);
+      setDemoUsers(sortUsersByGateOrder(users));
       setUser(activeSessionUser);
     } catch (err) {
       setAuthError(
@@ -76,7 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void Promise.all([listUsers(), getActiveSessionUser()])
       .then(([users, activeSessionUser]) => {
         if (!active) return;
-        setDemoUsers(users);
+        setDemoUsers(sortUsersByGateOrder(users));
         setUser(activeSessionUser);
         setAuthError(null);
       })
@@ -163,7 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       listUsers(),
       getActiveSessionUser(),
     ]);
-    setDemoUsers(users);
+    setDemoUsers(sortUsersByGateOrder(users));
     setUser(activeSessionUser);
     setDataVersion((v) => v + 1);
   }, []);

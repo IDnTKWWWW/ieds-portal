@@ -170,14 +170,14 @@ async function seedInsideTransaction(client: PoolClient): Promise<void> {
     RESTART IDENTITY CASCADE
   `);
 
-  // 1. Users
+  // 1. Users (canonical gate order: Command -> BP1 -> BP2 -> BP3 -> BP4 -> BP5)
   const users = [
-    [SEED_IDS.users.dir, "CAC-DIR-001", "Col. Marcus Vance", "Defense Contracting Director", "CONTRACTING_DIRECTOR", "TOP_SECRET", "Federal Procurement & Contracts", DEMO_PIN_HASH, true, "2026-12-07T06:15:00.000Z", "2025-01-12T08:00:00.000Z"],
-    [SEED_IDS.users.eng, "CAC-ENG-002", "Dr. Elena Rostova", "Lead Weapons Systems Design Engineer", "LEAD_ENGINEER", "TOP_SECRET_SCI", "Classified CAD/CAM & Ballistics R&D", DEMO_PIN_HASH, true, "2026-12-07T06:40:00.000Z", "2025-01-12T08:00:00.000Z"],
-    [SEED_IDS.users.mfg, "CAC-MFG-003", "Sgt. Viktor Reyes", "Defense Ordnance Manufacturing Tech", "MFG_TECH", "SECRET", "Precision Munitions Plant — Line A", DEMO_PIN_HASH, true, "2026-12-07T05:55:00.000Z", "2025-02-01T08:00:00.000Z"],
-    [SEED_IDS.users.qa, "CAC-QA-004", "Claire Thornton", "Ballistics & AS9100 Quality Inspector", "QA_INSPECTOR", "SECRET", "Live-Fire Ballistics Range & QA", DEMO_PIN_HASH, true, "2026-12-06T22:10:00.000Z", "2025-02-14T08:00:00.000Z"],
-    [SEED_IDS.users.itr, "CAC-ITR-005", "Sarah Chen", "ITAR Security & Compliance Officer", "ITAR_OFFICER", "TOP_SECRET_SCI", "ITAR Export Control & HSM Vault", DEMO_PIN_HASH, true, "2026-12-07T06:50:00.000Z", "2025-01-18T08:00:00.000Z"],
-    [SEED_IDS.users.adm, "CAC-ADM-000", "Cmdr. Alex Mercer", "Enterprise Defense Systems Commander", "ADMIN", "TOP_SECRET_SCI", "Infinitech Military Division HQ", DEMO_PIN_HASH, true, "2026-12-07T07:00:00.000Z", "2025-01-01T08:00:00.000Z"],
+    [SEED_IDS.users.adm, "CAC-ADM-000", "Gian Kyle Del Sol", "Enterprise Defense Systems Commander", "ADMIN", "TOP_SECRET_SCI", "Infinitech Military Division HQ", DEMO_PIN_HASH, true, "2026-12-07T07:00:00.000Z", "2025-01-01T08:00:00.000Z"],
+    [SEED_IDS.users.dir, "CAC-DIR-001", "June Kathleen Villanueva", "Defense Contracting Director", "CONTRACTING_DIRECTOR", "TOP_SECRET", "Federal Procurement & Contracts", DEMO_PIN_HASH, true, "2026-12-07T06:15:00.000Z", "2025-01-12T08:00:00.000Z"],
+    [SEED_IDS.users.eng, "CAC-ENG-002", "Aira Banca", "Lead Weapons Systems Design Engineer", "LEAD_ENGINEER", "TOP_SECRET_SCI", "Classified CAD/CAM & Ballistics R&D", DEMO_PIN_HASH, true, "2026-12-07T06:40:00.000Z", "2025-01-12T08:00:00.000Z"],
+    [SEED_IDS.users.mfg, "CAC-MFG-003", "Mark Andrie Cantara", "Defense Ordnance Manufacturing Tech", "MFG_TECH", "SECRET", "Precision Munitions Plant — Line A", DEMO_PIN_HASH, true, "2026-12-07T05:55:00.000Z", "2025-02-01T08:00:00.000Z"],
+    [SEED_IDS.users.qa, "CAC-QA-004", "Franz Darnell Francisco", "Ballistics & AS9100 Quality Inspector", "QA_INSPECTOR", "SECRET", "Live-Fire Ballistics Range & QA", DEMO_PIN_HASH, true, "2026-12-06T22:10:00.000Z", "2025-02-14T08:00:00.000Z"],
+    [SEED_IDS.users.itr, "CAC-ITR-005", "Chrisha Marie Quiatchon", "ITAR Security & Compliance Officer", "ITAR_OFFICER", "TOP_SECRET_SCI", "ITAR Export Control & HSM Vault", DEMO_PIN_HASH, true, "2026-12-07T06:50:00.000Z", "2025-01-18T08:00:00.000Z"],
   ];
   for (const row of users) {
     await client.query(

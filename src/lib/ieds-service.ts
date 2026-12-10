@@ -512,7 +512,18 @@ export async function getDemoPinHint(): Promise<string> {
 
 export async function listUsers(): Promise<SafeUserProfile[]> {
   const res = await dbQuery(
-    `SELECT ${SAFE_USER_COLUMNS} FROM users WHERE is_active = TRUE ORDER BY created_at ASC, badge_id ASC`
+    `SELECT ${SAFE_USER_COLUMNS}
+     FROM users
+     WHERE is_active = TRUE
+     ORDER BY CASE role
+       WHEN 'ADMIN' THEN 0
+       WHEN 'CONTRACTING_DIRECTOR' THEN 1
+       WHEN 'LEAD_ENGINEER' THEN 2
+       WHEN 'MFG_TECH' THEN 3
+       WHEN 'QA_INSPECTOR' THEN 4
+       WHEN 'ITAR_OFFICER' THEN 5
+       ELSE 99
+     END ASC, badge_id ASC`
   );
   return res.rows.map(mapSafeUserRow);
 }
@@ -3716,7 +3727,7 @@ export async function getAs9100PdfPayload(
     batch_code: batch?.batch_code ?? test.batch_id,
     rig_code: rig?.asset_code ?? "RIG-BAL-01",
     rig_firmware: rig?.firmware_version ?? "ballistic-telemetry.bin v2.8.4",
-    inspector_name: inspector?.full_name ?? "Claire Thornton",
+    inspector_name: inspector?.full_name ?? "Franz Darnell Francisco",
     inspector_badge_id: inspector?.badge_id ?? "CAC-QA-004",
     generated_at: new Date().toISOString(),
   };
@@ -3774,7 +3785,7 @@ export async function getItarManifestPdfPayload(
     as9100_certificate_number: passRes.rows[0]?.certificate_number
       ? String(passRes.rows[0].certificate_number)
       : null,
-    officer_name: officer?.full_name ?? "Sarah Chen",
+    officer_name: officer?.full_name ?? "Chrisha Marie Quiatchon",
     officer_badge_id: officer?.badge_id ?? "CAC-ITR-005",
     hsm_asset_code: hsmRes.rows[0]?.asset_code
       ? String(hsmRes.rows[0].asset_code)
