@@ -2801,6 +2801,7 @@ export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
     equipmentRes,
     usersRes,
     testsRes,
+    blueprintsRes,
   ] = await Promise.all([
     dbQuery("SELECT * FROM contracts ORDER BY created_at DESC"),
     dbQuery("SELECT * FROM partners"),
@@ -2810,6 +2811,9 @@ export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
     dbQuery("SELECT * FROM equipment_assets"),
     dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users`),
     dbQuery("SELECT * FROM live_fire_tests ORDER BY tested_at DESC"),
+    dbQuery(
+      "SELECT contract_id, caliber_mm, mass_grams FROM blueprints ORDER BY CASE WHEN verification_status = 'VERIFIED' THEN 0 ELSE 1 END, created_at DESC"
+    ),
   ]);
 
   const qaEligibleStages = new Set<ContractStage>([
@@ -2834,6 +2838,25 @@ export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
     usersRes.rows.map(mapSafeUserRow).map((u) => [u.id, u])
   );
   const allTestsDesc = testsRes.rows.map(mapLiveFireRow);
+  const blueprintSpecByContract = new Map<
+    string,
+    { caliber_mm: number; mass_grams: number }
+  >();
+  for (const row of blueprintsRes.rows as Array<{
+    contract_id: string;
+    caliber_mm: string | number;
+    mass_grams: string | number;
+  }>) {
+    if (blueprintSpecByContract.has(row.contract_id)) continue;
+    const caliberMm = Number(row.caliber_mm);
+    const massGrams = Number(row.mass_grams);
+    if (Number.isFinite(caliberMm) && caliberMm > 0 && Number.isFinite(massGrams) && massGrams > 0) {
+      blueprintSpecByContract.set(row.contract_id, {
+        caliber_mm: caliberMm,
+        mass_grams: massGrams,
+      });
+    }
+  }
 
   const eligible_contracts: QaContractOption[] = eligibleContractsRaw.map(
     (contract) => {
@@ -2854,11 +2877,14 @@ export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
       const passed = contractTests.filter((t) => t.as9100_pass);
       const failed = contractTests.filter((t) => !t.as9100_pass);
       const latestPass = passed[0] ?? null;
+      const bpSpec = blueprintSpecByContract.get(contract.id) ?? null;
 
       return {
         contract,
         partner,
         completed_batch: completedBatch,
+        active_caliber_mm: bpSpec?.caliber_mm ?? null,
+        active_projectile_mass_g: bpSpec?.mass_grams ?? null,
         passed_tests_count: passed.length,
         failed_tests_count: failed.length,
         latest_certificate_number: latestPass?.certificate_number ?? null,

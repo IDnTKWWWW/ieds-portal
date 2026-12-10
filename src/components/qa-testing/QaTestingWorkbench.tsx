@@ -72,6 +72,9 @@ function QaTestingWorkbenchInner() {
 
   const [testSort, setTestSort] = useState<SortState<QaSortKey> | null>(null);
   const [isRunningCapture, setIsRunningCapture] = useState(false);
+  const [lastCapturedTestId, setLastCapturedTestId] = useState<string | null>(
+    null
+  );
   const [isCertifying, setIsCertifying] = useState(false);
   const [downloadingTestId, setDownloadingTestId] = useState<string | null>(
     null
@@ -266,6 +269,7 @@ function QaTestingWorkbenchInner() {
           `${formatDecimal(res.data.peak_pressure_mpa, 1)} MPa · ${formatDecimal(res.data.dispersion_moa, 2)} MOA — certification blocked (Audit ${res.audit_id})`
         );
       }
+      setLastCapturedTestId(res.data.id);
       await reloadData();
       updateParams({
         contract: activeOption.contract.id,
@@ -546,6 +550,9 @@ function QaTestingWorkbenchInner() {
             activeTestView={activeTestView}
             contractNumber={activeOption.contract.contract_number}
             batchCode={activeOption.completed_batch?.batch_code ?? null}
+            caliberMm={activeOption.active_caliber_mm}
+            projectileMassG={activeOption.active_projectile_mass_g}
+            autoPlayTestId={lastCapturedTestId}
             canRunCapture={canRunCapture}
             isRunning={isRunningCapture}
             onRunCapture={handleRunCapture}

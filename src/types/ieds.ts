@@ -515,6 +515,8 @@ export interface QaContractOption {
   contract: ContractRecord;
   partner: PartnerRecord;
   completed_batch: ProductionBatchRecord | null;
+  active_caliber_mm: number | null;
+  active_projectile_mass_g: number | null;
   passed_tests_count: number;
   failed_tests_count: number;
   latest_certificate_number: string | null;

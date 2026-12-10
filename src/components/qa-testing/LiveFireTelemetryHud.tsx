@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { memo, useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Area,
   CartesianGrid,
@@ -30,6 +30,11 @@ import {
   AS9100_MAX_PEAK_PRESSURE_MPA,
 } from "@/lib/live-fire-telemetry";
 import { formatDecimal, formatInteger } from "@/lib/format";
+import {
+  buildMsAxisTicks,
+  getTelemetryDurationMs,
+} from "@/lib/live-fire-range";
+import { LiveFireRangeViewport } from "@/components/qa-testing/LiveFireRangeViewport";
 import { Button } from "@/components/ui/Button";
 
 function subscribeNoop() {
@@ -72,11 +77,135 @@ function OscilloscopeTooltip({
   );
 }
 
+interface OscilloscopeChartProps {
+  chartData: LiveFireTelemetryPoint[];
+  pressureColor: string;
+  sweepTMs: number | null;
+  tMax: number;
+  ticks: number[];
+}
+
+const OscilloscopeChart = memo(function OscilloscopeChart({
+  chartData,
+  pressureColor,
+  sweepTMs,
+  tMax,
+  ticks,
+}: OscilloscopeChartProps) {
+  return (
+    <ResponsiveContainer width="100%" height="100%">
+      <ComposedChart
+        data={chartData}
+        margin={{ top: 12, right: 10, left: -4, bottom: 4 }}
+      >
+        <defs>
+          <linearGradient id="iedsPressGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="5%" stopColor={pressureColor} stopOpacity={0.34} />
+            <stop offset="95%" stopColor={pressureColor} stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid
+          strokeDasharray="3 3"
+          stroke="rgba(238,240,245,0.07)"
+        />
+        <XAxis
+          dataKey="t_ms"
+          type="number"
+          domain={[0, Math.max(8, Math.ceil(tMax))]}
+          ticks={ticks}
+          allowDecimals
+          tick={{
+            fill: "#9CA3B4",
+            fontSize: 11,
+            fontFamily: "var(--font-ibm-plex-mono), monospace",
+          }}
+          axisLine={{ stroke: "rgba(238,240,245,0.12)" }}
+          tickLine={false}
+          unit=" ms"
+        />
+        <YAxis
+          yAxisId="pressure"
+          domain={[
+            0,
+            (dataMax: number) => Math.max(660, Math.ceil(dataMax * 1.1)),
+          ]}
+          tick={{
+            fill: "#F5B942",
+            fontSize: 11,
+            fontFamily: "var(--font-ibm-plex-mono), monospace",
+          }}
+          axisLine={false}
+          tickLine={false}
+          unit=" MPa"
+          width={74}
+        />
+        <YAxis
+          yAxisId="velocity"
+          orientation="right"
+          tick={{
+            fill: "#38BDF8",
+            fontSize: 11,
+            fontFamily: "var(--font-ibm-plex-mono), monospace",
+          }}
+          axisLine={false}
+          tickLine={false}
+          unit=" m/s"
+          width={78}
+        />
+        <Tooltip content={<OscilloscopeTooltip />} />
+        <ReferenceLine
+          yAxisId="pressure"
+          y={AS9100_MAX_PEAK_PRESSURE_MPA}
+          stroke="#E5484D"
+          strokeDasharray="5 4"
+          label={{
+            value: "580 MPa limit",
+            position: "insideTopRight",
+            fill: "#FCA5A5",
+            fontSize: 11,
+            fontFamily: "var(--font-ibm-plex-mono), monospace",
+          }}
+        />
+        {sweepTMs !== null && (
+          <ReferenceLine
+            yAxisId="pressure"
+            x={sweepTMs}
+            stroke="rgba(238,240,245,0.55)"
+            strokeWidth={1}
+            ifOverflow="hidden"
+          />
+        )}
+        <Area
+          yAxisId="pressure"
+          type="monotone"
+          dataKey="pressure_mpa"
+          stroke={pressureColor}
+          strokeWidth={2}
+          fill="url(#iedsPressGrad)"
+          isAnimationActive={false}
+        />
+        <Line
+          yAxisId="velocity"
+          type="monotone"
+          dataKey="velocity_mps"
+          stroke="#38BDF8"
+          strokeWidth={2}
+          dot={false}
+          isAnimationActive={false}
+        />
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+});
+
 interface LiveFireTelemetryHudProps {
   rigAsset: EquipmentAssetRecord | null;
   activeTestView: LiveFireTestView | null;
   contractNumber: string;
   batchCode: string | null;
+  caliberMm: number | null;
+  projectileMassG: number | null;
+  autoPlayTestId: string | null;
   canRunCapture: boolean;
   isRunning: boolean;
   onRunCapture: (opts: {
@@ -93,6 +222,9 @@ export function LiveFireTelemetryHud({
   activeTestView,
   contractNumber,
   batchCode,
+  caliberMm,
+  projectileMassG,
+  autoPlayTestId,
   canRunCapture,
   isRunning,
   onRunCapture,
@@ -108,6 +240,11 @@ export function LiveFireTelemetryHud({
   const [roundsFired, setRoundsFired] = useState("20");
   const [notes, setNotes] = useState("");
   const [injectFault, setInjectFault] = useState(false);
+  const [sweepTMs, setSweepTMs] = useState<number | null>(null);
+
+  const handlePlaybackTime = useCallback((tMs: number | null) => {
+    setSweepTMs(tMs);
+  }, []);
 
   async function handleRun(e: React.FormEvent) {
     e.preventDefault();
@@ -125,7 +262,12 @@ export function LiveFireTelemetryHud({
   }
 
   const activeTest = activeTestView?.test ?? null;
-  const chartData = activeTest?.telemetry_series_json ?? [];
+  const chartData = useMemo(
+    () => activeTest?.telemetry_series_json ?? [],
+    [activeTest]
+  );
+  const tMax = useMemo(() => getTelemetryDurationMs(chartData), [chartData]);
+  const xAxisTicks = useMemo(() => buildMsAxisTicks(tMax), [tMax]);
   const pressureColor = activeTest
     ? activeTest.as9100_pass
       ? "#F5B942"
@@ -325,8 +467,8 @@ export function LiveFireTelemetryHud({
         </div>
       </form>
 
-      {/* Bands 3–5: Active Waveform Readouts & Full-Bleed Plot Well */}
-      {activeTest ? (
+      {/* Bands 3–4: Active Pass/Fail & 4-Metric Readouts */}
+      {activeTest && (
         <>
           {/* Band 3: Flush AS9100 Pass/Fail Strip (Zero Left Bar, Zero Inner Box) */}
           <div
@@ -467,173 +609,95 @@ export function LiveFireTelemetryHud({
               </div>
             </div>
           </div>
-
-          {/* Band 5: Full-Bleed Dual-Axis 280px Waveform Well */}
-          <div className="bg-[var(--chrome-deep)] px-5 py-4 min-w-0 overflow-hidden">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium text-[var(--chrome-text-secondary)]">
-                <Activity
-                  className="h-3.5 w-3.5 text-[var(--status-warn-dark)]"
-                  aria-hidden="true"
-                />
-                Chamber pressure (MPa) &amp; in-bore velocity (m/s) vs time (ms)
-              </div>
-              <div className="flex items-center gap-4 font-mono-tabular text-[11px] text-[var(--chrome-text-secondary)]">
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-[2px]"
-                    style={{ backgroundColor: pressureColor }}
-                  />
-                  Pressure (MPa)
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-[2px] bg-[#38BDF8]"
-                  />
-                  Velocity (m/s)
-                </span>
-              </div>
-            </div>
-
-            <div className="h-[280px] w-full">
-              {isClient ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart
-                    data={chartData}
-                    margin={{ top: 12, right: 10, left: -4, bottom: 4 }}
-                  >
-                    <defs>
-                      <linearGradient
-                        id="iedsPressGrad"
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="1"
-                      >
-                        <stop
-                          offset="5%"
-                          stopColor={pressureColor}
-                          stopOpacity={0.34}
-                        />
-                        <stop
-                          offset="95%"
-                          stopColor={pressureColor}
-                          stopOpacity={0.02}
-                        />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid
-                      strokeDasharray="3 3"
-                      stroke="rgba(238,240,245,0.07)"
-                    />
-                    <XAxis
-                      dataKey="t_ms"
-                      tick={{
-                        fill: "#9CA3B4",
-                        fontSize: 11,
-                        fontFamily: "var(--font-ibm-plex-mono), monospace",
-                      }}
-                      axisLine={{ stroke: "rgba(238,240,245,0.12)" }}
-                      tickLine={false}
-                      unit=" ms"
-                    />
-                    <YAxis
-                      yAxisId="pressure"
-                      domain={[
-                        0,
-                        (dataMax: number) =>
-                          Math.max(660, Math.ceil(dataMax * 1.1)),
-                      ]}
-                      tick={{
-                        fill: "#F5B942",
-                        fontSize: 11,
-                        fontFamily: "var(--font-ibm-plex-mono), monospace",
-                      }}
-                      axisLine={false}
-                      tickLine={false}
-                      unit=" MPa"
-                      width={74}
-                    />
-                    <YAxis
-                      yAxisId="velocity"
-                      orientation="right"
-                      tick={{
-                        fill: "#38BDF8",
-                        fontSize: 11,
-                        fontFamily: "var(--font-ibm-plex-mono), monospace",
-                      }}
-                      axisLine={false}
-                      tickLine={false}
-                      unit=" m/s"
-                      width={78}
-                    />
-                    <Tooltip content={<OscilloscopeTooltip />} />
-                    <ReferenceLine
-                      yAxisId="pressure"
-                      y={AS9100_MAX_PEAK_PRESSURE_MPA}
-                      stroke="#E5484D"
-                      strokeDasharray="5 4"
-                      label={{
-                        value: "580 MPa limit",
-                        position: "insideTopRight",
-                        fill: "#FCA5A5",
-                        fontSize: 11,
-                        fontFamily: "var(--font-ibm-plex-mono), monospace",
-                      }}
-                    />
-                    <Area
-                      yAxisId="pressure"
-                      type="monotone"
-                      dataKey="pressure_mpa"
-                      stroke={pressureColor}
-                      strokeWidth={2}
-                      fill="url(#iedsPressGrad)"
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      yAxisId="velocity"
-                      type="monotone"
-                      dataKey="velocity_mps"
-                      stroke="#38BDF8"
-                      strokeWidth={2}
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="flex h-full w-full items-center justify-center font-mono-tabular text-xs text-[var(--chrome-text-muted)]">
-                  Connecting to RIG-BAL-01 telemetry bus…
-                </div>
-              )}
-            </div>
-          </div>
         </>
-      ) : (
-        <div className="bg-[var(--chrome-deep)] px-6 py-10 text-center">
-          <Crosshair
-            className="mx-auto h-6 w-6 text-[var(--chrome-text-muted)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-          <div className="mt-2.5 text-sm font-medium text-[var(--chrome-text-primary)]">
-            Awaiting first live-fire capture for{" "}
-            <span translate="no" className="font-mono-tabular">
-              {contractNumber}
-            </span>
-          </div>
-          <p className="mx-auto mt-1 max-w-md text-xs ieds-dark-copy text-[var(--chrome-text-secondary)]">
-            Set the sample round count above (optionally arming fault injection
-            to test automated AS9100 rejection) and click{" "}
-            <span className="font-medium text-[var(--chrome-text-primary)]">
-              Run live-fire capture
-            </span>
-            .
-          </p>
-        </div>
       )}
+
+      {/* Band 5: Flush Split Instrument Deck (col-span-5 Range Cam + col-span-7 Oscilloscope) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[var(--scope-hairline)]">
+        <div className="lg:col-span-5 min-w-0">
+          <LiveFireRangeViewport
+            contractNumber={contractNumber}
+            rigCode={rigAsset ? rigAsset.asset_code : "RIG-BAL-01"}
+            caliberMm={caliberMm}
+            projectileMassG={projectileMassG}
+            test={activeTest}
+            autoPlayTestId={autoPlayTestId}
+            onPlaybackTime={handlePlaybackTime}
+          />
+        </div>
+
+        <div className="lg:col-span-7 flex min-w-0 flex-col bg-[var(--chrome-deep)] px-5 py-4 overflow-hidden">
+          {activeTest ? (
+            <>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--chrome-text-secondary)]">
+                  <Activity
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--status-warn-dark)]"
+                    aria-hidden="true"
+                  />
+                  Chamber pressure (MPa) &amp; in-bore velocity (m/s) vs time
+                  (ms)
+                </div>
+                <div className="flex items-center gap-4 font-mono-tabular text-[11px] text-[var(--chrome-text-secondary)]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-[2px]"
+                      style={{ backgroundColor: pressureColor }}
+                    />
+                    Pressure (MPa)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-[2px] bg-[#38BDF8]"
+                    />
+                    Velocity (m/s)
+                  </span>
+                </div>
+              </div>
+
+              <div className="h-[240px] sm:h-[280px] w-full">
+                {isClient ? (
+                  <OscilloscopeChart
+                    chartData={chartData}
+                    pressureColor={pressureColor}
+                    sweepTMs={sweepTMs}
+                    tMax={tMax}
+                    ticks={xAxisTicks}
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center font-mono-tabular text-xs text-[var(--chrome-text-muted)]">
+                    Connecting to RIG-BAL-01 telemetry bus…
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex h-full min-h-[240px] sm:min-h-[280px] flex-col items-center justify-center px-4 py-8 text-center">
+              <Crosshair
+                className="h-6 w-6 text-[var(--chrome-text-muted)]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <div className="mt-2.5 text-sm font-medium text-[var(--chrome-text-primary)]">
+                Awaiting first live-fire capture for{" "}
+                <span translate="no" className="font-mono-tabular">
+                  {contractNumber}
+                </span>
+              </div>
+              <p className="mx-auto mt-1 max-w-md text-xs ieds-dark-copy text-[var(--chrome-text-secondary)]">
+                Set the sample round count above (optionally arming fault
+                injection to test automated AS9100 rejection) and click{" "}
+                <span className="font-medium text-[var(--chrome-text-primary)]">
+                  Run live-fire capture
+                </span>
+                .
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
     </section>
   );
 }
