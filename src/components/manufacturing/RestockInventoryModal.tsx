@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import { PackagePlus } from "lucide-react";
 import type { InventoryItemRecord, RestockMaterialInput } from "@/types/ieds";
-import { formatInteger } from "@/lib/format";
+import { extractErrorMessage, formatInteger } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import { FieldError, FieldLabel, inputStyles } from "@/components/ui/Field";
@@ -56,6 +56,13 @@ export function RestockInventoryModal({
       } else {
         onClose();
       }
+    } catch (err) {
+      setError(
+        extractErrorMessage(
+          err,
+          "Unable to record inventory restock due to a database error."
+        )
+      );
     } finally {
       setSubmitting(false);
     }

@@ -10,23 +10,27 @@ import React, {
 import type { AuthResult, SafeUserProfile, UserRole } from "@/types/ieds";
 import {
   authenticateWithBadge,
-  getUserByBadgeId,
+  getActiveSessionUser,
   listUsers,
+  logoutSession,
   resetDemoDatabase,
   switchDemoRole,
 } from "@/lib/ieds-service";
+import { extractErrorMessage } from "@/lib/format";
 
-const STORAGE_KEY = "ieds_active_badge_id_v1";
+const LEGACY_STORAGE_KEY = "ieds_active_badge_id_v1";
 
 interface AuthContextValue {
   user: SafeUserProfile | null;
   demoUsers: SafeUserProfile[];
   isHydrated: boolean;
   isAuthenticating: boolean;
+  authError: string | null;
   dataVersion: number;
+  retryHydration: () => Promise<void>;
   loginWithBadge: (badgeId: string, pin: string) => Promise<AuthResult>;
   switchRole: (role: UserRole) => Promise<AuthResult>;
-  logout: () => void;
+  logout: () => Promise<void>;
   resetDemo: () => Promise<void>;
 }
 
@@ -37,47 +41,60 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [demoUsers, setDemoUsers] = useState<SafeUserProfile[]>([]);
   const [isHydrated, setIsHydrated] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [dataVersion, setDataVersion] = useState(0);
+
+  const retryHydration = useCallback(async () => {
+    setAuthError(null);
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+      }
+      const [users, activeSessionUser] = await Promise.all([
+        listUsers(),
+        getActiveSessionUser(),
+      ]);
+      setDemoUsers(users);
+      setUser(activeSessionUser);
+    } catch (err) {
+      setAuthError(
+        extractErrorMessage(
+          err,
+          "Unable to reach the authentication database. Check connectivity and retry."
+        )
+      );
+    } finally {
+      setIsHydrated(true);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
-    async function hydrateSession() {
-      try {
-        const users = await listUsers();
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    }
+    void Promise.all([listUsers(), getActiveSessionUser()])
+      .then(([users, activeSessionUser]) => {
         if (!active) return;
         setDemoUsers(users);
-
-        const storedBadge =
-          typeof window !== "undefined"
-            ? window.localStorage.getItem(STORAGE_KEY)
-            : null;
-        if (storedBadge) {
-          const restored = await getUserByBadgeId(storedBadge);
-          if (active && restored) {
-            setUser(restored);
-          }
-        }
-      } finally {
-        if (active) {
-          setIsHydrated(true);
-        }
-      }
-    }
-    void hydrateSession();
+        setUser(activeSessionUser);
+        setAuthError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAuthError(
+          extractErrorMessage(
+            err,
+            "Unable to reach the authentication database. Check connectivity and retry."
+          )
+        );
+      })
+      .finally(() => {
+        if (active) setIsHydrated(true);
+      });
     return () => {
       active = false;
     };
-  }, []);
-
-  const persistUser = useCallback((profile: SafeUserProfile | null) => {
-    setUser(profile);
-    if (typeof window !== "undefined") {
-      if (profile) {
-        window.localStorage.setItem(STORAGE_KEY, profile.badge_id);
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY);
-      }
-    }
   }, []);
 
   const loginWithBadge = useCallback(
@@ -86,14 +103,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const result = await authenticateWithBadge(badgeId, pin);
         if (result.success && result.user) {
-          persistUser(result.user);
+          setUser(result.user);
+          setAuthError(null);
         }
         return result;
+      } catch (err) {
+        return {
+          success: false,
+          error: extractErrorMessage(
+            err,
+            "Authentication service did not respond. Retry in a moment."
+          ),
+        };
       } finally {
         setIsAuthenticating(false);
       }
     },
-    [persistUser]
+    []
   );
 
   const switchRole = useCallback(
@@ -102,30 +128,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       try {
         const result = await switchDemoRole(role);
         if (result.success && result.user) {
-          persistUser(result.user);
+          setUser(result.user);
+          setAuthError(null);
         }
         return result;
+      } catch (err) {
+        return {
+          success: false,
+          error: extractErrorMessage(
+            err,
+            "Unable to switch CAC session due to a database error."
+          ),
+        };
       } finally {
         setIsAuthenticating(false);
       }
     },
-    [persistUser]
+    []
   );
 
-  const logout = useCallback(() => {
-    persistUser(null);
-  }, [persistUser]);
+  const logout = useCallback(async () => {
+    try {
+      await logoutSession();
+    } catch {
+      // Always clear local UI state even if cookie clear request fails
+    } finally {
+      setUser(null);
+    }
+  }, []);
 
   const resetDemo = useCallback(async () => {
     await resetDemoDatabase();
-    const users = await listUsers();
+    const [users, activeSessionUser] = await Promise.all([
+      listUsers(),
+      getActiveSessionUser(),
+    ]);
     setDemoUsers(users);
-    if (user) {
-      const refreshed = users.find((u) => u.badge_id === user.badge_id) ?? null;
-      persistUser(refreshed);
-    }
+    setUser(activeSessionUser);
     setDataVersion((v) => v + 1);
-  }, [persistUser, user]);
+  }, []);
 
   return (
     <AuthContext.Provider
@@ -134,7 +175,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         demoUsers,
         isHydrated,
         isAuthenticating,
+        authError,
         dataVersion,
+        retryHydration,
         loginWithBadge,
         switchRole,
         logout,

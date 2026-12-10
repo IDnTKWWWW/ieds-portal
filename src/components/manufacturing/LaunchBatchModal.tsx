@@ -8,7 +8,7 @@ import type {
   LaunchBatchInput,
   ManufacturingContractSummary,
 } from "@/types/ieds";
-import { formatInteger } from "@/lib/format";
+import { extractErrorMessage, formatInteger } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import {
@@ -41,15 +41,9 @@ export function LaunchBatchModal({
   inventory,
   onSubmit,
 }: LaunchBatchModalProps) {
-  const availableAssets = equipment.filter(
-    (e) =>
-      e.status === "ONLINE" &&
-      (e.asset_type === "CNC_MILL" || e.asset_type === "BALLISTIC_RIG")
+  const allOnlineAssets = equipment.filter(
+    (e) => e.status === "ONLINE" && e.asset_type === "CNC_MILL"
   );
-  const allOnlineAssets =
-    availableAssets.length > 0
-      ? availableAssets
-      : equipment.filter((e) => e.status === "ONLINE");
 
   const [contractId, setContractId] = useState(
     contracts[0]?.contract.id ?? ""
@@ -131,7 +125,7 @@ export function LaunchBatchModal({
     }
     if (!effectiveEquipmentId) {
       setError(
-        "No online manufacturing equipment is currently available. Complete or halt an active CNC batch first."
+        "No online 5-axis CNC mill is currently available. Complete or halt an active CNC batch first."
       );
       return;
     }
@@ -153,6 +147,13 @@ export function LaunchBatchModal({
       } else {
         onClose();
       }
+    } catch (err) {
+      setError(
+        extractErrorMessage(
+          err,
+          "Unable to launch CNC production batch due to a database error."
+        )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -253,7 +254,7 @@ export function LaunchBatchModal({
                   className={selectStyles({ mono: true })}
                 >
                   {allOnlineAssets.length === 0 ? (
-                    <option value="">No online assets available</option>
+                    <option value="">No online CNC mills available</option>
                   ) : (
                     allOnlineAssets.map((eq) => (
                       <option key={eq.id} value={eq.id}>
@@ -316,11 +317,15 @@ export function LaunchBatchModal({
                   const inv = inventory.find(
                     (i) => i.id === line.inventory_item_id
                   );
-                  const qtyNum = Number(line.quantity_allocated);
+                  const summedQty = bomLines.reduce((sum, cur) => {
+                    if (cur.inventory_item_id !== line.inventory_item_id) {
+                      return sum;
+                    }
+                    const n = Number(cur.quantity_allocated);
+                    return Number.isFinite(n) && n > 0 ? sum + n : sum;
+                  }, 0);
                   const exceeds =
-                    inv !== undefined &&
-                    Number.isFinite(qtyNum) &&
-                    qtyNum > inv.quantity_on_hand;
+                    inv !== undefined && summedQty > inv.quantity_on_hand;
 
                   return (
                     <div key={line.id} className="px-4 py-3">

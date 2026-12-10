@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { Building2 } from "lucide-react";
 import type { PartnerType, RegisterPartnerInput } from "@/types/ieds";
+import { extractErrorMessage } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import {
@@ -65,6 +66,13 @@ export function RegisterPartnerModal({
         setContactEmail("");
         onClose();
       }
+    } catch (err) {
+      setError(
+        extractErrorMessage(
+          err,
+          "Unable to register partner due to a database error."
+        )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -107,7 +115,8 @@ export function RegisterPartnerModal({
               name="cage_code"
               type="text"
               required
-              maxLength={6}
+              minLength={4}
+              maxLength={5}
               autoComplete="off"
               spellCheck={false}
               translate="no"
@@ -181,7 +190,9 @@ export function RegisterPartnerModal({
               id="prt-country"
               name="country_code"
               type="text"
-              maxLength={3}
+              required
+              minLength={2}
+              maxLength={2}
               autoComplete="off"
               spellCheck={false}
               translate="no"

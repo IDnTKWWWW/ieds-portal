@@ -88,3 +88,26 @@ export function formatPlural(
   const form = PLURAL_RULES.select(count) === "one" ? singular : plural;
   return `${formatInteger(count)} ${form}`;
 }
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Formats a PostgreSQL UUID into a compact, readable identifier for tables
+ * and toasts while keeping short human codes (e.g., `aud-008`) untouched.
+ */
+export function formatShortId(id: string, prefix?: string): string {
+  const trimmed = id.trim();
+  if (!UUID_PATTERN.test(trimmed)) {
+    return prefix ? `${prefix}-${trimmed.toUpperCase()}` : trimmed;
+  }
+  const shortHex = trimmed.slice(0, 8).toUpperCase();
+  return prefix ? `${prefix}-${shortHex}` : `${shortHex}…`;
+}
+
+export function extractErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message.trim()) {
+    return err.message;
+  }
+  return fallback;
+}

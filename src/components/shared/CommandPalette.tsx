@@ -38,6 +38,7 @@ import {
   type PortalRoutePath,
 } from "@/lib/rbac";
 import { useDialogFocus } from "@/lib/use-dialog-focus";
+import { extractErrorMessage } from "@/lib/format";
 import type { ContractPipelineRow } from "@/types/ieds";
 import { toast } from "@/components/ui/ToastProvider";
 
@@ -136,7 +137,14 @@ export function CommandPalette({
   const runAndClose = useCallback(
     async (action: () => void | Promise<void>) => {
       onClose();
-      await action();
+      try {
+        await action();
+      } catch (err) {
+        toast.error(
+          "Command failed",
+          extractErrorMessage(err, "Unable to complete the requested action.")
+        );
+      }
     },
     [onClose]
   );

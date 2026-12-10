@@ -20,14 +20,13 @@ const ALL_IEDS_TABLES = [
   "audit_tamper_backups",
 ] as const;
 
-const CORE_TABLES = ALL_IEDS_TABLES.slice(0, 12);
-
 export async function GET() {
   const start = performance.now();
+  const isProd = process.env.NODE_ENV === "production";
   try {
     const diagnostics = getPoolDiagnostics();
 
-    const [versionRes, rlsRes, auditChain, ...countResults] = await Promise.all([
+    const [versionRes, rlsRes, countsRes, auditChain] = await Promise.all([
       dbQuery<{ version: string; database: string }>(
         "SELECT version() AS version, current_database() AS database"
       ),
@@ -39,17 +38,29 @@ export async function GET() {
            AND tablename = ANY($1::text[])`,
         [Array.from(ALL_IEDS_TABLES)]
       ),
+      dbQuery<Record<string, number>>(
+        `SELECT
+           (SELECT COUNT(*)::int FROM public.users) AS users,
+           (SELECT COUNT(*)::int FROM public.partners) AS partners,
+           (SELECT COUNT(*)::int FROM public.contracts) AS contracts,
+           (SELECT COUNT(*)::int FROM public.blueprints) AS blueprints,
+           (SELECT COUNT(*)::int FROM public.ballistic_simulations) AS ballistic_simulations,
+           (SELECT COUNT(*)::int FROM public.inventory_items) AS inventory_items,
+           (SELECT COUNT(*)::int FROM public.equipment_assets) AS equipment_assets,
+           (SELECT COUNT(*)::int FROM public.production_batches) AS production_batches,
+           (SELECT COUNT(*)::int FROM public.batch_bom_usage) AS batch_bom_usage,
+           (SELECT COUNT(*)::int FROM public.live_fire_tests) AS live_fire_tests,
+           (SELECT COUNT(*)::int FROM public.itar_dispatches) AS itar_dispatches,
+           (SELECT COUNT(*)::int FROM public.audit_logs) AS audit_logs`
+      ),
       verifyAuditChain(),
-      ...CORE_TABLES.map(async (table) => {
-        const res = await dbQuery<{ cnt: number }>(
-          `SELECT COUNT(*)::int AS cnt FROM public.${table}`
-        );
-        return [table, Number(res.rows[0]?.cnt ?? 0)] as const;
-      }),
     ]);
 
     const latencyMs = Math.round((performance.now() - start) * 10) / 10;
-    const tableCounts = Object.fromEntries(countResults);
+    const rawCounts = countsRes.rows[0] ?? {};
+    const tableCounts = Object.fromEntries(
+      Object.entries(rawCounts).map(([k, v]) => [k, Number(v ?? 0)])
+    );
 
     return NextResponse.json({
       ok: true,
@@ -58,7 +69,9 @@ export async function GET() {
       ssl_enabled: diagnostics.ssl_enabled,
       max_connections: diagnostics.max_connections,
       latency_ms: latencyMs,
-      postgres_version: versionRes.rows[0]?.version ?? "unknown",
+      postgres_version: isProd
+        ? "PostgreSQL (redacted)"
+        : versionRes.rows[0]?.version ?? "unknown",
       rls_protected_tables: Number(rlsRes.rows[0]?.cnt ?? 0),
       expected_rls_tables: ALL_IEDS_TABLES.length,
       table_counts: tableCounts,
@@ -70,8 +83,11 @@ export async function GET() {
       },
     });
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Database connection failed.";
+    const message = isProd
+      ? "Database health check failed."
+      : err instanceof Error
+        ? err.message
+        : "Database connection failed.";
     return NextResponse.json(
       {
         ok: false,

@@ -7,7 +7,7 @@ import type {
   SecurityClassification,
   SubmitBidInput,
 } from "@/types/ieds";
-import { formatUsd } from "@/lib/format";
+import { extractErrorMessage, formatUsd } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import {
@@ -86,6 +86,10 @@ export function SubmitBidModal({
         );
         onClose();
       }
+    } catch (err) {
+      setError(
+        extractErrorMessage(err, "Unable to submit bid due to a database error.")
+      );
     } finally {
       setSubmitting(false);
     }

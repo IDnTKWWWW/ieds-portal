@@ -58,7 +58,7 @@ export function selectStyles({
 } = {}): string {
   return inputStyles({
     mono,
-    className: `pr-8 cursor-pointer ${className}`,
+    className: `cursor-pointer whitespace-nowrap ${className}`,
   });
 }
 

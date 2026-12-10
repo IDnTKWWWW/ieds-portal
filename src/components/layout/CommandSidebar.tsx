@@ -28,6 +28,7 @@ import {
   type PortalRoutePath,
 } from "@/lib/rbac";
 import type { ClearanceLevel, UserRole } from "@/types/ieds";
+import { extractErrorMessage } from "@/lib/format";
 import { InfinitechMark } from "@/components/ui/InfinitechMark";
 import { Button } from "@/components/ui/Button";
 import { toast } from "@/components/ui/ToastProvider";
@@ -155,22 +156,32 @@ export function CommandSidebarContent({
   }
 
   async function handleRoleSwitch(targetRole: UserRole) {
-    const res = await switchRole(targetRole);
-    if (res.success && res.user) {
-      const nextMeta = ROLE_METADATA[res.user.role];
-      setSwitcherOpen(false);
-      toast.success(
-        `Switched session to ${nextMeta.label}`,
-        `${res.user.full_name} · ${res.user.badge_id}`
+    try {
+      const res = await switchRole(targetRole);
+      if (res.success && res.user) {
+        const nextMeta = ROLE_METADATA[res.user.role];
+        setSwitcherOpen(false);
+        toast.success(
+          `Switched session to ${nextMeta.label}`,
+          `${res.user.full_name} · ${res.user.badge_id}`
+        );
+        onNavigate?.();
+      } else {
+        toast.error(
+          "Role switch failed",
+          res.error ?? "Unable to switch session"
+        );
+      }
+    } catch (err) {
+      toast.error(
+        "Role switch failed",
+        extractErrorMessage(err, "Unable to switch CAC session")
       );
-      onNavigate?.();
-    } else {
-      toast.error("Role switch failed", res.error ?? "Unable to switch session");
     }
   }
 
-  function handleLogout() {
-    logout();
+  async function handleLogout() {
+    await logout();
     onNavigate?.();
     router.push("/login");
   }
@@ -185,6 +196,11 @@ export function CommandSidebarContent({
         "Clean 5-contract seed state loaded across all gates"
       );
       onNavigate?.();
+    } catch (err) {
+      toast.error(
+        "Database reset failed",
+        extractErrorMessage(err, "Unable to restore seed data")
+      );
     } finally {
       setIsResetting(false);
     }
@@ -438,8 +454,8 @@ export function CommandSidebarContent({
                 Restore clean 5-contract seed?
               </div>
               <p className="mt-0.5 text-[11px] leading-relaxed text-[var(--chrome-text-secondary)]">
-                Resets local bids, batches, telemetry runs, and audit logs to
-                initial state.
+                Resets contracts, batches, telemetry runs, and audit logs in
+                Supabase PostgreSQL back to the clean 5-contract seed.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">

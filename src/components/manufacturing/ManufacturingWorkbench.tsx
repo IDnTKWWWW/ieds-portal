@@ -40,6 +40,7 @@ import {
   toggleEquipmentMaintenance,
 } from "@/lib/ieds-service";
 import {
+  extractErrorMessage,
   formatDate,
   formatInteger,
   formatPlural,
@@ -321,28 +322,42 @@ function ManufacturingWorkbenchInner() {
     input: LaunchBatchInput
   ): Promise<string | null> {
     if (!user) return "Session missing.";
-    const res = await launchProductionBatch(user.badge_id, input);
-    if (!res.ok) return res.error;
-    toast.success(
-      `Launched batch ${res.data.batch_code}`,
-      `Atomic BOM deduction completed · Audit ${res.audit_id}`
-    );
-    await reloadData();
-    return null;
+    try {
+      const res = await launchProductionBatch(user.badge_id, input);
+      if (!res.ok) return res.error;
+      toast.success(
+        `Launched batch ${res.data.batch_code}`,
+        `Atomic BOM deduction completed · Audit ${res.audit_id}`
+      );
+      await reloadData();
+      return null;
+    } catch (err) {
+      return extractErrorMessage(
+        err,
+        "Unable to launch CNC production batch due to a database error."
+      );
+    }
   }
 
   async function handleRestock(
     input: RestockMaterialInput
   ): Promise<string | null> {
     if (!user) return "Session missing.";
-    const res = await restockInventoryItem(user.badge_id, input);
-    if (!res.ok) return res.error;
-    toast.success(
-      `Restocked ${res.data.item_name}`,
-      `Balance now ${formatInteger(res.data.quantity_on_hand)} ${res.data.unit_of_measure} · Audit ${res.audit_id}`
-    );
-    await reloadData();
-    return null;
+    try {
+      const res = await restockInventoryItem(user.badge_id, input);
+      if (!res.ok) return res.error;
+      toast.success(
+        `Restocked ${res.data.item_name}`,
+        `Balance now ${formatInteger(res.data.quantity_on_hand)} ${res.data.unit_of_measure} · Audit ${res.audit_id}`
+      );
+      await reloadData();
+      return null;
+    } catch (err) {
+      return extractErrorMessage(
+        err,
+        "Unable to record inventory restock due to a database error."
+      );
+    }
   }
 
   async function runAction(
@@ -370,6 +385,14 @@ function ManufacturingWorkbenchInner() {
         }
         await reloadData();
       }
+    } catch (err) {
+      toast.error(
+        "Action failed",
+        extractErrorMessage(
+          err,
+          "Unable to complete manufacturing action due to a database error."
+        )
+      );
     } finally {
       setBusyId(null);
     }

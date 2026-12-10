@@ -105,7 +105,7 @@ export const INFRASTRUCTURE_HEALTH_SEED: InfrastructureNodeHealth[] = [
   {
     id: "infra-securedb",
     node_name: "SecureDB",
-    subtitle: "PostgreSQL 19 Hardened / TDE AES-256",
+    subtitle: "PostgreSQL Hardened / TDE AES-256",
     archimate_ref: "TS2 // Relational Persistence",
     status: "ONLINE",
     metric_label: "IOPS / Sync",

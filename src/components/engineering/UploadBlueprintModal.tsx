@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { FileUp, ShieldCheck, Upload } from "lucide-react";
 import type { RegisterBlueprintInput } from "@/types/ieds";
 import { sha256Hex } from "@/lib/sha256";
+import { extractErrorMessage } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import {
@@ -57,9 +58,11 @@ export function UploadBlueprintModal({
   }
 
   const livePreviewChecksum = useMemo(() => {
-    const seed =
-      filePayloadForHash ||
-      `${blueprintCode.trim().toUpperCase()}|${revision.trim().toUpperCase()}|${title.trim()}|${caliberMm}|${massGrams}`;
+    const code = blueprintCode.trim().toUpperCase();
+    const rev = revision.trim().toUpperCase() || "REV-1.0";
+    const seed = filePayloadForHash
+      ? `${code}|${rev}|${filePayloadForHash}`
+      : `${code}|${rev}|${title.trim()}|${Number(caliberMm)}|${Number(massGrams)}`;
     return sha256Hex(seed);
   }, [filePayloadForHash, blueprintCode, revision, title, caliberMm, massGrams]);
 
@@ -116,6 +119,13 @@ export function UploadBlueprintModal({
         setFilePayloadForHash("");
         onClose();
       }
+    } catch (err) {
+      setError(
+        extractErrorMessage(
+          err,
+          "Unable to register blueprint due to a database error."
+        )
+      );
     } finally {
       setSubmitting(false);
     }

@@ -16,6 +16,7 @@ import type {
   ItarManifestPdfPayload,
 } from "@/types/ieds";
 import { sha256Hex } from "@/lib/sha256";
+import { formatUsd } from "@/lib/format";
 
 const NAVY: [number, number, number] = [11, 19, 84]; // #0B1354
 const NAVY_DEEP: [number, number, number] = [7, 13, 59]; // #070D3B
@@ -24,6 +25,7 @@ const SLATE_MUTED: [number, number, number] = [71, 85, 105];
 const SLATE_BG: [number, number, number] = [248, 250, 252];
 const BORDER: [number, number, number] = [203, 213, 225];
 const EMERALD: [number, number, number] = [5, 150, 105];
+const AMBER: [number, number, number] = [180, 83, 9];
 const CRIMSON: [number, number, number] = [220, 38, 38];
 
 let cachedLogoDataUrl: string | null | undefined;
@@ -54,14 +56,6 @@ async function loadInfinitechLogoDataUrl(): Promise<string | null> {
     cachedLogoDataUrl = null;
     return null;
   }
-}
-
-function formatUsd(amount: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  }).format(amount);
 }
 
 function drawDocumentChrome(
@@ -320,14 +314,19 @@ export async function exportContractPdf(
       ["Engineering Status", "No blueprints registered in AC1 Vault yet."],
     ]);
   } else {
-    y = drawKeyValueGrid(
-      doc,
-      y,
-      blueprints.slice(0, 4).map((bp) => [
+    const bpRows: Array<[string, string]> = blueprints
+      .slice(0, 4)
+      .map((bp) => [
         `${bp.blueprint_code} (${bp.revision})`,
         `${bp.title} · ${bp.caliber_mm}mm / ${bp.mass_grams}g · ${bp.verification_status} · SHA256:${bp.sha256_checksum.slice(0, 14)}`,
-      ])
-    );
+      ]);
+    if (blueprints.length > 4) {
+      bpRows.push([
+        "Additional Revisions",
+        `+${blueprints.length - 4} more classified blueprint(s) registered in AC1 CAD Vault.`,
+      ]);
+    }
+    y = drawKeyValueGrid(doc, y, bpRows);
   }
 
   void y;
@@ -450,7 +449,15 @@ export async function exportItarManifestPdf(
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const isDispatched = dispatch.clearance_status === "DISPATCHED";
-  doc.setFillColor(...(isDispatched ? EMERALD : CRIMSON));
+  const isPendingReview =
+    dispatch.clearance_status === "PENDING_REVIEW" ||
+    dispatch.clearance_status === "CLEARED";
+  const bannerColor = isDispatched
+    ? EMERALD
+    : isPendingReview
+      ? AMBER
+      : CRIMSON;
+  doc.setFillColor(...bannerColor);
   doc.roundedRect(14, y, pageWidth - 28, 10, 1.5, 1.5, "F");
   doc.setFont("courier", "bold");
   doc.setFontSize(9.5);

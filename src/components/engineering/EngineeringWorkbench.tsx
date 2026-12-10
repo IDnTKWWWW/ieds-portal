@@ -18,7 +18,11 @@ import {
   verifyDesignAndUnlockFabrication,
 } from "@/lib/ieds-service";
 import { CONTRACT_STAGE_META } from "@/lib/rbac";
-import { formatInteger } from "@/lib/format";
+import {
+  extractErrorMessage,
+  formatInteger,
+  formatShortId,
+} from "@/lib/format";
 import type {
   EngineeringModuleData,
   RegisterBlueprintInput,
@@ -202,18 +206,25 @@ function EngineeringWorkbenchInner() {
     input: RegisterBlueprintInput
   ): Promise<string | null> {
     if (!user) return "Session missing.";
-    const res = await registerBlueprint(user.badge_id, input);
-    if (!res.ok) return res.error;
-    toast.success(
-      `Registered blueprint ${res.data.blueprint_code} (${res.data.revision})`,
-      `SHA-256 verified · Audit ${res.audit_id}`
-    );
-    await reloadData();
-    updateParams({
-      contract: input.contract_id,
-      blueprint: res.data.id,
-    });
-    return null;
+    try {
+      const res = await registerBlueprint(user.badge_id, input);
+      if (!res.ok) return res.error;
+      toast.success(
+        `Registered blueprint ${res.data.blueprint_code} (${res.data.revision})`,
+        `SHA-256 verified · Audit ${res.audit_id}`
+      );
+      await reloadData();
+      updateParams({
+        contract: input.contract_id,
+        blueprint: res.data.id,
+      });
+      return null;
+    } catch (err) {
+      return extractErrorMessage(
+        err,
+        "Unable to register blueprint due to a database error."
+      );
+    }
   }
 
   async function handleSaveSimulation(input: SaveSimulationInput) {
@@ -225,18 +236,27 @@ function EngineeringWorkbenchInner() {
         toast.error("Simulation save failed", res.error);
         return;
       }
+      const simLabel = formatShortId(res.data.id, "SIM");
       if (res.data.passed_threshold) {
         toast.success(
-          `Simulation ${res.data.id.toUpperCase()} passed`,
+          `Simulation ${simLabel} passed`,
           `${formatInteger(res.data.effective_range_m)} m range · Stress ${res.data.structural_stress_factor.toFixed(2)} · Audit ${res.audit_id}`
         );
       } else {
         toast.warning(
-          `Simulation ${res.data.id.toUpperCase()} failed yield check`,
+          `Simulation ${simLabel} failed yield check`,
           `Stress ${res.data.structural_stress_factor.toFixed(2)} exceeds 1.00 limit · Audit ${res.audit_id}`
         );
       }
       await reloadData();
+    } catch (err) {
+      toast.error(
+        "Simulation save failed",
+        extractErrorMessage(
+          err,
+          "Unable to save ballistic simulation due to a database error."
+        )
+      );
     } finally {
       setIsSavingSim(false);
     }
@@ -259,6 +279,14 @@ function EngineeringWorkbenchInner() {
         `Advanced to Design verified · Unlocked BP3 CNC Floor (Audit ${res.audit_id})`
       );
       await reloadData();
+    } catch (err) {
+      toast.error(
+        "Design sign-off failed",
+        extractErrorMessage(
+          err,
+          "Unable to verify design gate due to a database error."
+        )
+      );
     } finally {
       setIsVerifyingGate(false);
     }

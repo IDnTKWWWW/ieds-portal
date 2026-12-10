@@ -14,6 +14,7 @@ import type {
   LiveFireTestRecord,
   PartnerRecord,
   ProductionBatchRecord,
+  SafeUserProfile,
   UserRecord,
 } from "@/types/ieds";
 import { computeAuditEntryHash, GENESIS_AUDIT_HASH } from "@/lib/sha256";
@@ -26,7 +27,30 @@ types.setTypeParser(1700, (value: string) => parseFloat(value));
 types.setTypeParser(20, (value: string) => Number(value));
 types.setTypeParser(1082, (value: string) => value);
 
-const AUDIT_CHAIN_ADVISORY_LOCK_KEY = 8841201;
+export const AUDIT_CHAIN_ADVISORY_LOCK_KEY = 8841201;
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(value: string | null | undefined): value is string {
+  return typeof value === "string" && UUID_REGEX.test(value.trim());
+}
+
+export function pgUniqueConstraint(err: unknown): string | null {
+  if (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "23505"
+  ) {
+    const constraint = (err as { constraint?: string }).constraint;
+    return typeof constraint === "string" ? constraint : "unique_violation";
+  }
+  return null;
+}
+
+export const SAFE_USER_COLUMNS =
+  "id, badge_id, full_name, rank_title, role, clearance_level, department, is_active, last_login_at, created_at";
 
 export type PoolConnectionMode =
   | "supabase-transaction-pooler"
@@ -219,6 +243,21 @@ export function mapUserRow(row: QueryResultRow): UserRecord {
     clearance_level: row.clearance_level,
     department: String(row.department),
     pin_hash: String(row.pin_hash),
+    is_active: Boolean(row.is_active),
+    last_login_at: toIsoOrNull(row.last_login_at),
+    created_at: toIso(row.created_at),
+  };
+}
+
+export function mapSafeUserRow(row: QueryResultRow): SafeUserProfile {
+  return {
+    id: String(row.id),
+    badge_id: String(row.badge_id),
+    full_name: String(row.full_name),
+    rank_title: String(row.rank_title),
+    role: row.role,
+    clearance_level: row.clearance_level,
+    department: String(row.department),
     is_active: Boolean(row.is_active),
     last_login_at: toIsoOrNull(row.last_login_at),
     created_at: toIso(row.created_at),
@@ -437,7 +476,7 @@ export function mapAuditLogRow(row: QueryResultRow): AuditLogRecord {
 export async function appendAuditLogTx(
   client: PoolClient,
   input: {
-    actor: UserRecord;
+    actor: SafeUserProfile;
     action: string;
     entity_table: string;
     entity_id: string;

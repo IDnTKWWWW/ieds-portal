@@ -24,11 +24,11 @@ export default function NotFound() {
             </div>
             <span
               translate="no"
-              className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-raised)] px-2 py-0.5 font-mono-tabular text-xs font-medium text-[var(--text-secondary)]"
+              className="inline-flex items-center gap-1.5 font-mono-tabular text-xs font-medium text-[var(--text-secondary)]"
             >
               <ShieldAlert
                 aria-hidden="true"
-                className="h-3.5 w-3.5 text-[var(--status-warn)]"
+                className="h-3.5 w-3.5 shrink-0 text-[var(--status-warn)]"
                 strokeWidth={1.6}
               />
               HTTP 404

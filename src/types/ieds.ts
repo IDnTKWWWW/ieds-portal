@@ -2,8 +2,7 @@
 // Infinitech Enterprise Defense Suite (IEDS) — Strict Relational Data Contract
 // ----------------------------------------------------------------------------
 // All 12 core table interfaces strictly use PostgreSQL snake_case column names
-// so mock-db.ts can be swapped to Supabase PostgreSQL / Server Actions later
-// without modifying any UI component.
+// aligned 1:1 with the Supabase PostgreSQL schema and Server Actions layer.
 // ============================================================================
 
 export type ContractStage =
@@ -282,22 +281,6 @@ export interface AuditLogRecord {
   created_at: string;
 }
 
-/** Complete 12-table relational map matching future Supabase schema */
-export interface IedsDatabaseSchema {
-  users: UserRecord[];
-  partners: PartnerRecord[];
-  contracts: ContractRecord[];
-  blueprints: BlueprintRecord[];
-  ballistic_simulations: BallisticSimulationRecord[];
-  inventory_items: InventoryItemRecord[];
-  equipment_assets: EquipmentAssetRecord[];
-  production_batches: ProductionBatchRecord[];
-  batch_bom_usage: BatchBomUsageRecord[];
-  live_fire_tests: LiveFireTestRecord[];
-  itar_dispatches: ItarDispatchRecord[];
-  audit_logs: AuditLogRecord[];
-}
-
 // ----------------------------------------------------------------------------
 // Service Result & Input / View DTOs (Returned exclusively by ieds-service.ts)
 // ----------------------------------------------------------------------------
@@ -388,23 +371,6 @@ export interface AuthResult {
   error?: string;
 }
 
-export interface ModuleStubSummary {
-  route: string;
-  total_primary_records: number;
-  primary_metric_label: string;
-  secondary_metric_value: string;
-  secondary_metric_label: string;
-  alert_count: number;
-  alert_summary: string | null;
-  recent_items: Array<{
-    id: string;
-    code: string;
-    label: string;
-    status: string;
-    tone: "emerald" | "amber" | "crimson" | "navy" | "slate";
-  }>;
-}
-
 // --- Phase 2 Module DTOs (BP1, BP2, BP3) ---
 
 export interface PartnerDirectoryRow {
@@ -429,6 +395,17 @@ export interface RegisterPartnerInput {
 }
 
 export interface SubmitBidInput {
+  contract_number: string;
+  title: string;
+  partner_id: string;
+  contract_value_usd: number;
+  quantity_units: number;
+  classification: SecurityClassification;
+  itar_controlled: boolean;
+  target_delivery_date: string;
+}
+
+export interface UpdateBidInput {
   contract_number: string;
   title: string;
   partner_id: string;

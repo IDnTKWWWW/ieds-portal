@@ -27,6 +27,7 @@ import {
 import { exportAs9100CertificatePdf } from "@/lib/pdf-export";
 import { CONTRACT_STAGE_META } from "@/lib/rbac";
 import {
+  extractErrorMessage,
   formatDecimal,
   formatInteger,
   formatPlural,
@@ -270,6 +271,14 @@ function QaTestingWorkbenchInner() {
         contract: activeOption.contract.id,
         run: res.data.id,
       });
+    } catch (err) {
+      toast.error(
+        "Live-fire capture failed",
+        extractErrorMessage(
+          err,
+          "Unable to record RIG-BAL-01 telemetry capture."
+        )
+      );
     } finally {
       setIsRunningCapture(false);
     }
@@ -292,6 +301,14 @@ function QaTestingWorkbenchInner() {
         `Unlocked BP5 ITAR Compliance Gateway (Audit ${res.audit_id}).`
       );
       await reloadData();
+    } catch (err) {
+      toast.error(
+        "AS9100 certification failed",
+        extractErrorMessage(
+          err,
+          "Unable to certify AS9100 stage gate due to a database error."
+        )
+      );
     } finally {
       setIsCertifying(false);
     }
@@ -310,6 +327,14 @@ function QaTestingWorkbenchInner() {
       }
       const filename = await exportAs9100CertificatePdf(payload);
       toast.success("AS9100 certificate exported", filename);
+    } catch (err) {
+      toast.error(
+        "Certificate export failed",
+        extractErrorMessage(
+          err,
+          "Unable to generate the BO4 AS9100 PDF certificate."
+        )
+      );
     } finally {
       setDownloadingTestId(null);
     }
@@ -331,7 +356,7 @@ function QaTestingWorkbenchInner() {
         </div>
 
         {data.eligible_contracts.length > 0 && (
-          <div className="w-full lg:w-[360px] shrink-0">
+          <div className="w-full sm:w-auto sm:min-w-[360px] max-w-md shrink-0">
             <FieldLabel htmlFor="qa-contract-select">
               Fabricated &amp; downstream contracts
             </FieldLabel>
@@ -342,7 +367,7 @@ function QaTestingWorkbenchInner() {
               onChange={(e) => {
                 updateParams({ contract: e.target.value, run: null });
               }}
-              className={selectStyles({ mono: true, className: "truncate" })}
+              className={selectStyles({ mono: true })}
             >
               {data.eligible_contracts.map((opt) => (
                 <option key={opt.contract.id} value={opt.contract.id}>
@@ -579,7 +604,7 @@ function QaTestingWorkbenchInner() {
                         onSort={(k) =>
                           setTestSort((cur) => toggleSort(cur, k))
                         }
-                        className="px-5 py-2.5"
+                        className="px-4 py-2.5"
                       />
                       <SortableHeader<QaSortKey>
                         label="Rounds"
@@ -589,7 +614,7 @@ function QaTestingWorkbenchInner() {
                         onSort={(k) =>
                           setTestSort((cur) => toggleSort(cur, k, "desc"))
                         }
-                        className="px-4 py-2.5"
+                        className="px-3 py-2.5"
                       />
                       <SortableHeader<QaSortKey>
                         label="Mean velocity"
@@ -599,7 +624,7 @@ function QaTestingWorkbenchInner() {
                         onSort={(k) =>
                           setTestSort((cur) => toggleSort(cur, k, "desc"))
                         }
-                        className="px-4 py-2.5"
+                        className="px-3 py-2.5"
                       />
                       <SortableHeader<QaSortKey>
                         label="Peak pressure"
@@ -609,7 +634,7 @@ function QaTestingWorkbenchInner() {
                         onSort={(k) =>
                           setTestSort((cur) => toggleSort(cur, k, "desc"))
                         }
-                        className="px-4 py-2.5"
+                        className="px-3 py-2.5"
                       />
                       <SortableHeader<QaSortKey>
                         label="Dispersion"
@@ -619,7 +644,7 @@ function QaTestingWorkbenchInner() {
                         onSort={(k) =>
                           setTestSort((cur) => toggleSort(cur, k))
                         }
-                        className="px-4 py-2.5"
+                        className="px-3 py-2.5"
                       />
                       <SortableHeader<QaSortKey>
                         label="AS9100 status"
@@ -628,11 +653,11 @@ function QaTestingWorkbenchInner() {
                         onSort={(k) =>
                           setTestSort((cur) => toggleSort(cur, k))
                         }
-                        className="px-4 py-2.5"
+                        className="px-3 py-2.5"
                       />
                       <th
                         scope="col"
-                        className="px-5 py-2.5 text-right font-medium whitespace-nowrap"
+                        className="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                       >
                         BO4 certificate
                       </th>
@@ -656,7 +681,7 @@ function QaTestingWorkbenchInner() {
                               : "hover:bg-[var(--surface-page)]/70"
                           }`}
                         >
-                          <td className="px-5 py-3.5 whitespace-nowrap">
+                          <td className="px-4 py-3.5 whitespace-nowrap">
                             <button
                               type="button"
                               aria-pressed={isSelected}
@@ -689,16 +714,16 @@ function QaTestingWorkbenchInner() {
                             </button>
                           </td>
 
-                          <td className="px-4 py-3.5 text-right font-mono-tabular text-xs text-[var(--text-primary)] whitespace-nowrap">
+                          <td className="px-3 py-3.5 text-right font-mono-tabular text-xs text-[var(--text-primary)] whitespace-nowrap">
                             {formatInteger(test.rounds_fired)}
                           </td>
 
-                          <td className="px-4 py-3.5 text-right font-mono-tabular text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                          <td className="px-3 py-3.5 text-right font-mono-tabular text-xs text-[var(--text-secondary)] whitespace-nowrap">
                             {formatDecimal(test.mean_velocity_mps, 1)} m/s
                           </td>
 
                           <td
-                            className={`px-4 py-3.5 text-right font-mono-tabular text-xs font-medium whitespace-nowrap ${
+                            className={`px-3 py-3.5 text-right font-mono-tabular text-xs font-medium whitespace-nowrap ${
                               pressureExceeded
                                 ? "text-[var(--status-fail)]"
                                 : "text-[var(--text-primary)]"
@@ -708,7 +733,7 @@ function QaTestingWorkbenchInner() {
                           </td>
 
                           <td
-                            className={`px-4 py-3.5 text-right font-mono-tabular text-xs font-medium whitespace-nowrap ${
+                            className={`px-3 py-3.5 text-right font-mono-tabular text-xs font-medium whitespace-nowrap ${
                               dispersionExceeded
                                 ? "text-[var(--status-fail)]"
                                 : "text-[var(--text-primary)]"
@@ -717,7 +742,7 @@ function QaTestingWorkbenchInner() {
                             {formatDecimal(test.dispersion_moa, 2)} MOA
                           </td>
 
-                          <td className="px-4 py-3.5 whitespace-nowrap">
+                          <td className="px-3 py-3.5 whitespace-nowrap">
                             <StatusBadge
                               label={
                                 test.as9100_pass ? "AS9100 pass" : "AS9100 fail"
@@ -726,7 +751,7 @@ function QaTestingWorkbenchInner() {
                             />
                           </td>
 
-                          <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                          <td className="px-4 py-3.5 text-right whitespace-nowrap">
                             {test.as9100_pass && test.certificate_number ? (
                               <Button
                                 type="button"
@@ -734,6 +759,7 @@ function QaTestingWorkbenchInner() {
                                 size="sm"
                                 loading={downloadingTestId === test.id}
                                 onClick={() => handleDownloadAs9100Pdf(test.id)}
+                                title="Download Official BO4 AS9100 Certificate PDF"
                               >
                                 {downloadingTestId !== test.id && (
                                   <FileDown
@@ -743,8 +769,8 @@ function QaTestingWorkbenchInner() {
                                   />
                                 )}
                                 {downloadingTestId === test.id
-                                  ? "Generating PDF…"
-                                  : "Download AS9100 PDF"}
+                                  ? "Generating…"
+                                  : "AS9100 PDF"}
                               </Button>
                             ) : (
                               <span className="text-xs text-[var(--text-muted)]">

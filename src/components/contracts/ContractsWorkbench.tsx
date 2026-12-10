@@ -17,8 +17,10 @@ import {
   FilePlus2,
   FileText,
   Lock,
+  Pencil,
   Search,
   ShieldAlert,
+  Trash2,
   X,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -29,16 +31,20 @@ import {
   registerPartner,
   submitNewBid,
   togglePartnerItarVerification,
+  updateBidContract,
+  withdrawBidContract,
 } from "@/lib/ieds-service";
 import { exportContractPdf } from "@/lib/pdf-export";
 import { CONTRACT_STAGE_META, routeForContractStage } from "@/lib/rbac";
 import {
+  extractErrorMessage,
   formatDate,
   formatInteger,
   formatPlural,
   formatUsd,
 } from "@/lib/format";
 import type {
+  ContractRecord,
   ContractsModuleData,
   ContractStage,
   PartnerRecord,
@@ -46,6 +52,7 @@ import type {
   RegisterPartnerInput,
   SecurityClassification,
   SubmitBidInput,
+  UpdateBidInput,
 } from "@/types/ieds";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { ReadOnlyBanner } from "@/components/shared/ReadOnlyBanner";
@@ -53,6 +60,7 @@ import { TacticalModal } from "@/components/shared/TacticalModal";
 import { DataLoadError } from "@/components/shared/DataLoadError";
 import { PipelineStepper } from "@/components/dashboard/PipelineStepper";
 import { SubmitBidModal } from "@/components/contracts/SubmitBidModal";
+import { EditBidModal } from "@/components/contracts/EditBidModal";
 import { RegisterPartnerModal } from "@/components/contracts/RegisterPartnerModal";
 import { Button } from "@/components/ui/Button";
 import { inputStyles, selectStyles } from "@/components/ui/Field";
@@ -170,6 +178,10 @@ function ContractsWorkbenchInner() {
     useState<SortState<PartnerSortKey> | null>(null);
 
   const [bidModalOpen, setBidModalOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<ContractRecord | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<ContractRecord | null>(
+    null
+  );
   const [partnerModalOpen, setPartnerModalOpen] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<PartnerRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -430,28 +442,95 @@ function ContractsWorkbenchInner() {
 
   async function handleSubmitBid(input: SubmitBidInput): Promise<string | null> {
     if (!user) return "Session missing.";
-    const res = await submitNewBid(user.badge_id, input);
-    if (!res.ok) return res.error;
-    toast.success(
-      `Bid ${res.data.contract_number} submitted`,
-      `Created at Bid submitted · Audit ${res.audit_id}`
-    );
-    await reloadData();
-    return null;
+    try {
+      const res = await submitNewBid(user.badge_id, input);
+      if (!res.ok) return res.error;
+      toast.success(
+        `Bid ${res.data.contract_number} submitted`,
+        `Created at Bid submitted · Audit ${res.audit_id}`
+      );
+      await reloadData();
+      return null;
+    } catch (err) {
+      return extractErrorMessage(
+        err,
+        "Unable to submit defense bid due to a database error."
+      );
+    }
+  }
+
+  async function handleUpdateBid(
+    contractId: string,
+    input: UpdateBidInput
+  ): Promise<string | null> {
+    if (!user) return "Session missing.";
+    try {
+      const res = await updateBidContract(user.badge_id, contractId, input);
+      if (!res.ok) return res.error;
+      toast.success(
+        `Updated bid ${res.data.contract_number}`,
+        `${formatUsd(res.data.contract_value_usd)} · ${formatPlural(res.data.quantity_units, "unit", "units")} · Audit ${res.audit_id}`
+      );
+      await reloadData();
+      return null;
+    } catch (err) {
+      return extractErrorMessage(
+        err,
+        "Unable to save bid changes due to a database error."
+      );
+    }
+  }
+
+  async function handleWithdrawBid(contract: ContractRecord) {
+    if (!user) return;
+    setBusyId(`withdraw-${contract.id}`);
+    try {
+      const res = await withdrawBidContract(user.badge_id, contract.id);
+      if (!res.ok) {
+        toast.error("Unable to withdraw bid", res.error);
+        return;
+      }
+      toast.warning(
+        `Withdrew bid ${res.data.contract_number}`,
+        `Removed pre-award bid from pipeline · Audit ${res.audit_id}`
+      );
+      setWithdrawTarget(null);
+      if (spotlightContractId === contract.id) {
+        updateUrlParams({ contract: null });
+      }
+      await reloadData();
+    } catch (err) {
+      toast.error(
+        "Unable to withdraw bid",
+        extractErrorMessage(
+          err,
+          "Failed to withdraw pre-award bid due to a database error."
+        )
+      );
+    } finally {
+      setBusyId(null);
+    }
   }
 
   async function handleRegisterPartner(
     input: RegisterPartnerInput
   ): Promise<string | null> {
     if (!user) return "Session missing.";
-    const res = await registerPartner(user.badge_id, input);
-    if (!res.ok) return res.error;
-    toast.success(
-      `Registered ${res.data.organization_name}`,
-      `CAGE ${res.data.cage_code} · Starts ITAR unverified (Audit ${res.audit_id})`
-    );
-    await reloadData();
-    return null;
+    try {
+      const res = await registerPartner(user.badge_id, input);
+      if (!res.ok) return res.error;
+      toast.success(
+        `Registered ${res.data.organization_name}`,
+        `CAGE ${res.data.cage_code} · Starts ITAR unverified (Audit ${res.audit_id})`
+      );
+      await reloadData();
+      return null;
+    } catch (err) {
+      return extractErrorMessage(
+        err,
+        "Unable to register defense partner due to a database error."
+      );
+    }
   }
 
   async function handleAwardContract(
@@ -478,6 +557,14 @@ function ContractsWorkbenchInner() {
         );
       }
       await reloadData();
+    } catch (err) {
+      toast.error(
+        "Unable to award contract",
+        extractErrorMessage(
+          err,
+          "Failed to award contract due to a database error."
+        )
+      );
     } finally {
       setBusyId(null);
     }
@@ -493,6 +580,14 @@ function ContractsWorkbenchInner() {
       }
       const filename = await exportContractPdf(payload);
       toast.success("Generated BO1 contract PDF", filename);
+    } catch (err) {
+      toast.error(
+        "Export failed",
+        extractErrorMessage(
+          err,
+          "Unable to generate the BO1 contract PDF."
+        )
+      );
     } finally {
       setBusyId(null);
     }
@@ -524,6 +619,14 @@ function ContractsWorkbenchInner() {
       }
       setRevokeTarget(null);
       await reloadData();
+    } catch (err) {
+      toast.error(
+        "ITAR update failed",
+        extractErrorMessage(
+          err,
+          "Unable to update partner ITAR verification due to a database error."
+        )
+      );
     } finally {
       setBusyId(null);
     }
@@ -1016,29 +1119,79 @@ function ContractsWorkbenchInner() {
                             )}
 
                             {row.contract.stage === "BID_SUBMITTED" ? (
-                              <Button
-                                variant="success"
-                                size="sm"
-                                disabled={!canAward}
-                                loading={busyId === row.contract.id}
-                                onClick={() =>
-                                  handleAwardContract(
-                                    row.contract.id,
-                                    row.partner.itar_verified
-                                  )
-                                }
-                              >
-                                {busyId !== row.contract.id && (
-                                  <Award
-                                    aria-hidden="true"
-                                    className="h-3.5 w-3.5"
-                                    strokeWidth={1.5}
-                                  />
+                              <>
+                                {canManageContracts && (
+                                  <>
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={
+                                        busyId === row.contract.id ||
+                                        busyId === `withdraw-${row.contract.id}`
+                                      }
+                                      onClick={() =>
+                                        setWithdrawTarget(row.contract)
+                                      }
+                                      aria-label={`Withdraw bid ${row.contract.contract_number}`}
+                                      title="Withdraw pre-award bid"
+                                      className="text-[var(--status-fail)] hover:bg-[var(--status-fail-bg)] hover:text-[var(--status-fail)]"
+                                    >
+                                      <Trash2
+                                        aria-hidden="true"
+                                        className="h-3.5 w-3.5"
+                                        strokeWidth={1.5}
+                                      />
+                                      Withdraw
+                                    </Button>
+                                    <Button
+                                      variant="secondary"
+                                      size="sm"
+                                      disabled={
+                                        busyId === row.contract.id ||
+                                        busyId === `withdraw-${row.contract.id}`
+                                      }
+                                      onClick={() =>
+                                        setEditTarget(row.contract)
+                                      }
+                                      aria-label={`Edit bid ${row.contract.contract_number}`}
+                                      title="Edit pre-award bid"
+                                    >
+                                      <Pencil
+                                        aria-hidden="true"
+                                        className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                                        strokeWidth={1.5}
+                                      />
+                                      Edit
+                                    </Button>
+                                  </>
                                 )}
-                                {busyId === row.contract.id
-                                  ? "Awarding…"
-                                  : "Award contract"}
-                              </Button>
+                                <Button
+                                  variant="success"
+                                  size="sm"
+                                  disabled={
+                                    !canAward ||
+                                    busyId === `withdraw-${row.contract.id}`
+                                  }
+                                  loading={busyId === row.contract.id}
+                                  onClick={() =>
+                                    handleAwardContract(
+                                      row.contract.id,
+                                      row.partner.itar_verified
+                                    )
+                                  }
+                                >
+                                  {busyId !== row.contract.id && (
+                                    <Award
+                                      aria-hidden="true"
+                                      className="h-3.5 w-3.5"
+                                      strokeWidth={1.5}
+                                    />
+                                  )}
+                                  {busyId === row.contract.id
+                                    ? "Awarding…"
+                                    : "Award contract"}
+                                </Button>
+                              </>
                             ) : row.contract.stage === "ITAR_DISPATCHED" ? (
                               <span className="inline-flex items-center gap-1.5 px-2 text-xs font-medium text-[var(--text-secondary)]">
                                 <Lock
@@ -1402,6 +1555,79 @@ function ContractsWorkbenchInner() {
         onClose={() => setPartnerModalOpen(false)}
         onSubmit={handleRegisterPartner}
       />
+
+      <EditBidModal
+        key={editTarget?.id ?? "none"}
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        contract={editTarget}
+        partners={data.partners.map((p) => p.partner)}
+        onSubmit={handleUpdateBid}
+      />
+
+      {/* Destructive Pre-Award Withdraw Bid Confirmation Modal */}
+      <TacticalModal
+        open={Boolean(withdrawTarget)}
+        onClose={() =>
+          busyId === `withdraw-${withdrawTarget?.id}`
+            ? undefined
+            : setWithdrawTarget(null)
+        }
+        badge="BP1 · Pre-award withdrawal"
+        title="Withdraw submitted defense bid?"
+        subtitle="Removes this un-awarded bid from the procurement pipeline and appends a WARNING audit entry"
+        maxWidthClass="max-w-md"
+      >
+        {withdrawTarget && (
+          <div className="space-y-4 text-sm">
+            <div className="flex items-start gap-2.5 rounded-[10px] border border-[var(--status-fail-border)] bg-[var(--surface-page)] p-3.5 text-xs">
+              <ShieldAlert
+                aria-hidden="true"
+                className="h-4 w-4 shrink-0 mt-0.5 text-[var(--status-fail)]"
+                strokeWidth={1.6}
+              />
+              <div className="space-y-1 min-w-0">
+                <div
+                  translate="no"
+                  className="font-mono-tabular font-medium text-[var(--status-fail)]"
+                >
+                  {withdrawTarget.contract_number}
+                </div>
+                <div className="font-medium text-[var(--text-primary)]">
+                  {withdrawTarget.title}
+                </div>
+                <p className="leading-relaxed text-[var(--text-secondary)]">
+                  Value {formatUsd(withdrawTarget.contract_value_usd)} ·{" "}
+                  {formatPlural(withdrawTarget.quantity_units, "unit", "units")}
+                  . Only pre-award bids can be withdrawn; once awarded,
+                  contracts stay permanently on record.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--hairline)] pt-4">
+              <Button
+                variant="secondary"
+                size="md"
+                disabled={busyId === `withdraw-${withdrawTarget.id}`}
+                onClick={() => setWithdrawTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="danger"
+                size="md"
+                loading={busyId === `withdraw-${withdrawTarget.id}`}
+                onClick={() => handleWithdrawBid(withdrawTarget)}
+              >
+                {busyId === `withdraw-${withdrawTarget.id}`
+                  ? "Withdrawing…"
+                  : "Confirm withdraw"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </TacticalModal>
 
       {/* Destructive Revoke ITAR Confirmation Modal */}
       <TacticalModal

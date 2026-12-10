@@ -179,10 +179,6 @@ export const toast = {
   dismiss: (id: string) => store.dismiss(id),
 };
 
-export function useToast() {
-  return toast;
-}
-
 const TONE_META: Record<
   ToastTone,
   {

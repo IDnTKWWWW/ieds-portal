@@ -51,8 +51,8 @@ export default function GlobalError({
             Something interrupted this workbench
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-            An unexpected rendering error occurred. Your local session data is
-            preserved—retry the view or return to Command Dashboard.
+            An unexpected rendering error occurred. Your saved database records
+            are intact—retry the view or return to Command Dashboard.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-2.5">

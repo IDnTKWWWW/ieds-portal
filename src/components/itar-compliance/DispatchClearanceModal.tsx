@@ -12,6 +12,7 @@ import type {
   ClearAndDispatchItarInput,
   ItarClearanceItem,
 } from "@/types/ieds";
+import { extractErrorMessage } from "@/lib/format";
 import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import { FieldError, FieldLabel, inputStyles } from "@/components/ui/Field";
@@ -70,6 +71,13 @@ export function DispatchClearanceModal({
     try {
       const errMsg = await onVerifyPartner(item.partner.id);
       if (errMsg) setError(errMsg);
+    } catch (err) {
+      setError(
+        extractErrorMessage(
+          err,
+          "Unable to verify partner DDTC standing due to a database error."
+        )
+      );
     } finally {
       setVerifyingPartner(false);
     }
@@ -91,6 +99,13 @@ export function DispatchClearanceModal({
       } else {
         onClose();
       }
+    } catch (err) {
+      setError(
+        extractErrorMessage(
+          err,
+          "Unable to seal ITAR dispatch due to a database error."
+        )
+      );
     } finally {
       setSubmitting(false);
     }

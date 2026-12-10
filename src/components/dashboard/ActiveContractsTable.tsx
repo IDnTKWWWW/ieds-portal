@@ -135,7 +135,7 @@ function ActiveContractsTableInner({ rows }: { rows: ContractPipelineRow[] }) {
           </p>
         </div>
 
-        <div className="max-w-full overflow-x-auto">
+        <div className="min-w-0 max-w-full overflow-x-auto">
           <SegmentedTabs<FilterKey>
             ariaLabel="Filter contracts by pipeline status"
             size="sm"

@@ -4,9 +4,9 @@
 // Infinitech Enterprise Defense Suite (IEDS) — PostgreSQL Server Actions Layer
 // ----------------------------------------------------------------------------
 // Exclusive data access layer imported by UI components.
-// Backed 100% by PostgreSQL (local PostgreSQL 19 via DBeaver or Supabase
-// PostgreSQL via DATABASE_URL) using ACID transactions, row-level locking,
-// advisory-locked SHA-256 audit chaining, and database immutability triggers.
+// Backed 100% by Supabase PostgreSQL (via Supavisor Transaction Pooler) using
+// ACID transactions, row-level locks, HMAC-SHA256 signed HttpOnly CAC session
+// cookies, advisory-locked SHA-256 audit chaining, and immutability triggers.
 // ============================================================================
 
 import type { PoolClient } from "pg";
@@ -17,7 +17,6 @@ import type {
   AuthResult,
   BallisticSimulationRecord,
   BatchBomAllocationView,
-  BatchBomUsageRecord,
   BlueprintRecord,
   ClearAndDispatchItarInput,
   ContractPdfPayload,
@@ -40,7 +39,6 @@ import type {
   LiveFireTestView,
   ManufacturingContractSummary,
   ManufacturingModuleData,
-  ModuleStubSummary,
   OperationalAlert,
   PartnerDirectoryRow,
   PartnerRecord,
@@ -57,13 +55,15 @@ import type {
   SaveSimulationInput,
   ServiceResult,
   SubmitBidInput,
-  UserRecord,
+  UpdateBidInput,
   UserRole,
 } from "@/types/ieds";
 import {
   appendAuditLogTx,
+  AUDIT_CHAIN_ADVISORY_LOCK_KEY,
   dbQuery,
   getPoolDiagnostics,
+  isValidUuid,
   mapAuditLogRow,
   mapBatchBomRow,
   mapBatchRow,
@@ -74,10 +74,18 @@ import {
   mapItarDispatchRow,
   mapLiveFireRow,
   mapPartnerRow,
+  mapSafeUserRow,
   mapSimulationRow,
   mapUserRow,
+  pgUniqueConstraint,
+  SAFE_USER_COLUMNS,
   withTransaction,
 } from "@/lib/db";
+import {
+  clearSignedSessionCookie,
+  readSignedSessionCookie,
+  setSignedSessionCookie,
+} from "@/lib/session";
 import {
   DEMO_CAC_PIN,
   INFRASTRUCTURE_HEALTH_SEED,
@@ -90,7 +98,6 @@ import {
   GENESIS_AUDIT_HASH,
   sha256Hex,
 } from "@/lib/sha256";
-import type { PortalRoutePath } from "@/lib/rbac";
 
 const STAGE_SEQUENCE: ContractStage[] = [
   "BID_SUBMITTED",
@@ -101,39 +108,154 @@ const STAGE_SEQUENCE: ContractStage[] = [
   "ITAR_DISPATCHED",
 ];
 
-function toSafeUser(user: UserRecord): SafeUserProfile {
-  const { pin_hash: _pinHash, ...safe } = user;
-  void _pinHash;
-  return safe;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_CONTRACT_VALUE_USD = 999_999_999_999; // NUMERIC(14, 2) ceiling
+const MAX_QUANTITY_UNITS = 10_000_000;
+const MAX_INVENTORY_DELTA = 1_000_000;
+
+function currentUtcYear(): number {
+  return new Date().getUTCFullYear();
 }
 
-function isPgUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: string }).code === "23505"
+function isValidIsoDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function sanitizeCodeSuffix(raw: string): string {
+  const cleaned = raw.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+  return (cleaned.slice(-4) || "0000").padStart(4, "0");
+}
+
+async function generateUniqueBatchCodeTx(
+  client: PoolClient,
+  contractNumber: string
+): Promise<string> {
+  const year = currentUtcYear();
+  const suffix = sanitizeCodeSuffix(contractNumber);
+  const cntRes = await client.query<{ cnt: number }>(
+    "SELECT COUNT(*)::int AS cnt FROM production_batches"
   );
+  const seq = Number(cntRes.rows[0]?.cnt ?? 0) + 1;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const candidate = `LOT-${year}-${suffix}-${String(seq + attempt).padStart(3, "0")}`;
+    const exists = await client.query(
+      "SELECT 1 FROM production_batches WHERE batch_code = $1 LIMIT 1",
+      [candidate]
+    );
+    if (exists.rows.length === 0) return candidate;
+  }
+  return `LOT-${year}-${suffix}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+}
+
+async function generateUniqueDispatchCodeTx(
+  client: PoolClient,
+  contractNumber: string
+): Promise<string> {
+  const year = currentUtcYear();
+  const suffix = sanitizeCodeSuffix(contractNumber);
+  const base = `ITAR-${year}-${suffix}`;
+  const baseCheck = await client.query(
+    "SELECT 1 FROM itar_dispatches WHERE dispatch_code = $1 LIMIT 1",
+    [base]
+  );
+  if (baseCheck.rows.length === 0) return base;
+  for (let seq = 2; seq < 100; seq++) {
+    const candidate = `${base}-${String(seq).padStart(2, "0")}`;
+    const check = await client.query(
+      "SELECT 1 FROM itar_dispatches WHERE dispatch_code = $1 LIMIT 1",
+      [candidate]
+    );
+    if (check.rows.length === 0) return candidate;
+  }
+  return `ITAR-${year}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+}
+
+async function generateUniqueLiveFireCodesTx(
+  client: PoolClient,
+  contractNumber: string,
+  issueCertificate: boolean
+): Promise<{ testCode: string; certNumber: string | null; seedSeq: number }> {
+  const year = currentUtcYear();
+  const suffix = sanitizeCodeSuffix(contractNumber);
+  const cntRes = await client.query<{ cnt: number }>(
+    "SELECT COUNT(*)::int AS cnt FROM live_fire_tests"
+  );
+  const baseSeq = Number(cntRes.rows[0]?.cnt ?? 0) + 1;
+
+  let testCode = "";
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const candidate = `LFT-${year}-${suffix}-${String(baseSeq + attempt).padStart(2, "0")}`;
+    const exists = await client.query(
+      "SELECT 1 FROM live_fire_tests WHERE test_code = $1 LIMIT 1",
+      [candidate]
+    );
+    if (exists.rows.length === 0) {
+      testCode = candidate;
+      break;
+    }
+  }
+  if (!testCode) {
+    testCode = `LFT-${year}-${suffix}-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+  }
+
+  let certNumber: string | null = null;
+  if (issueCertificate) {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const seqVal = 4000 + (baseSeq + attempt) * 17;
+      const candidate = `AS9100-${year}-${String(seqVal).padStart(4, "0")}`;
+      const exists = await client.query(
+        "SELECT 1 FROM live_fire_tests WHERE certificate_number = $1 LIMIT 1",
+        [candidate]
+      );
+      if (exists.rows.length === 0) {
+        certNumber = candidate;
+        break;
+      }
+    }
+    if (!certNumber) {
+      certNumber = `AS9100-${year}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+    }
+  }
+
+  return { testCode, certNumber, seedSeq: baseSeq };
 }
 
 async function resolveAuthorizedActorTx(
   client: PoolClient,
   actorBadgeId: string,
   allowedRoles: UserRole[]
-): Promise<{ ok: true; actor: UserRecord } | { ok: false; error: string }> {
-  const normalized = actorBadgeId.trim().toUpperCase();
+): Promise<{ ok: true; actor: SafeUserProfile } | { ok: false; error: string }> {
+  const session = await readSignedSessionCookie();
+  if (!session) {
+    return {
+      ok: false,
+      error:
+        "Authenticated CAC/PIV session required. Sign in again to execute protected actions.",
+    };
+  }
+
+  const normalizedClientBadge = actorBadgeId.trim().toUpperCase();
+  if (normalizedClientBadge && normalizedClientBadge !== session.badgeId) {
+    return {
+      ok: false,
+      error: `CAC session mismatch (${normalizedClientBadge} vs active ${session.badgeId}). Refresh the portal and retry.`,
+    };
+  }
+
   const res = await client.query(
-    "SELECT * FROM users WHERE UPPER(badge_id) = $1 AND is_active = TRUE LIMIT 1",
-    [normalized]
+    `SELECT ${SAFE_USER_COLUMNS} FROM users WHERE UPPER(badge_id) = $1 AND is_active = TRUE LIMIT 1`,
+    [session.badgeId]
   );
   const row = res.rows[0];
   if (!row) {
     return {
       ok: false,
-      error: `Active CAC session "${normalized}" not found.`,
+      error: `Active CAC session "${session.badgeId}" not found or revoked.`,
     };
   }
-  const actor = mapUserRow(row);
+  const actor = mapSafeUserRow(row);
   if (actor.role !== "ADMIN" && !allowedRoles.includes(actor.role)) {
     return {
       ok: false,
@@ -197,14 +319,17 @@ async function syncEquipmentUtilizationTx(
   }
 }
 
-async function loadContractPipelineRows(): Promise<ContractPipelineRow[]> {
+async function loadContractPipelineRows(): Promise<{
+  rows: ContractPipelineRow[];
+  partners: PartnerRecord[];
+}> {
   const [contractsRes, partnersRes, usersRes, batchesRes, dispatchesRes] =
     await Promise.all([
       dbQuery(
         "SELECT * FROM contracts ORDER BY created_at DESC, contract_number ASC"
       ),
       dbQuery("SELECT * FROM partners ORDER BY created_at ASC"),
-      dbQuery("SELECT * FROM users ORDER BY created_at ASC"),
+      dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users ORDER BY created_at ASC`),
       dbQuery(
         "SELECT * FROM production_batches ORDER BY started_at DESC NULLS LAST, batch_code ASC"
       ),
@@ -212,16 +337,15 @@ async function loadContractPipelineRows(): Promise<ContractPipelineRow[]> {
     ]);
 
   const contracts = contractsRes.rows.map(mapContractRow);
-  const partnerMap = new Map(
-    partnersRes.rows.map(mapPartnerRow).map((p) => [p.id, p])
-  );
+  const partners = partnersRes.rows.map(mapPartnerRow);
+  const partnerMap = new Map(partners.map((p) => [p.id, p]));
   const userMap = new Map(
-    usersRes.rows.map(mapUserRow).map((u) => [u.id, toSafeUser(u)])
+    usersRes.rows.map(mapSafeUserRow).map((u) => [u.id, u])
   );
   const batches = batchesRes.rows.map(mapBatchRow);
   const dispatches = dispatchesRes.rows.map(mapItarDispatchRow);
 
-  return contracts.map((contract) => {
+  const rows = contracts.map((contract) => {
     const partner = partnerMap.get(contract.partner_id);
     if (!partner) {
       throw new Error(
@@ -245,6 +369,8 @@ async function loadContractPipelineRows(): Promise<ContractPipelineRow[]> {
       itar_clearance_status: dispatch?.clearance_status ?? null,
     };
   });
+
+  return { rows, partners };
 }
 
 function buildInfrastructureNodes(
@@ -262,7 +388,7 @@ function buildInfrastructureNodes(
       : 20;
 
   let isSupabase = false;
-  let poolModeLabel = "PostgreSQL 19 Hardened / TDE AES-256";
+  let poolModeLabel = "PostgreSQL Hardened / TDE AES-256";
   try {
     const diag = getPoolDiagnostics();
     isSupabase = diag.pool_mode.startsWith("supabase");
@@ -377,7 +503,7 @@ async function computeAuditChainVerificationInternal(): Promise<AuditChainVerifi
 }
 
 // ----------------------------------------------------------------------------
-// Authentication & Session Services
+// Authentication & Session Services (HMAC-SHA256 Signed HttpOnly CAC Cookies)
 // ----------------------------------------------------------------------------
 
 export async function getDemoPinHint(): Promise<string> {
@@ -386,21 +512,23 @@ export async function getDemoPinHint(): Promise<string> {
 
 export async function listUsers(): Promise<SafeUserProfile[]> {
   const res = await dbQuery(
-    "SELECT * FROM users ORDER BY created_at ASC, badge_id ASC"
+    `SELECT ${SAFE_USER_COLUMNS} FROM users WHERE is_active = TRUE ORDER BY created_at ASC, badge_id ASC`
   );
-  return res.rows.map(mapUserRow).map(toSafeUser);
+  return res.rows.map(mapSafeUserRow);
 }
 
-export async function getUserByBadgeId(
-  badgeId: string
-): Promise<SafeUserProfile | null> {
-  const normalized = badgeId.trim().toUpperCase();
-  if (!normalized) return null;
+export async function getActiveSessionUser(): Promise<SafeUserProfile | null> {
+  const session = await readSignedSessionCookie();
+  if (!session) return null;
   const res = await dbQuery(
-    "SELECT * FROM users WHERE UPPER(badge_id) = $1 LIMIT 1",
-    [normalized]
+    `SELECT ${SAFE_USER_COLUMNS} FROM users WHERE UPPER(badge_id) = $1 AND is_active = TRUE LIMIT 1`,
+    [session.badgeId]
   );
-  return res.rows[0] ? toSafeUser(mapUserRow(res.rows[0])) : null;
+  return res.rows[0] ? mapSafeUserRow(res.rows[0]) : null;
+}
+
+export async function logoutSession(): Promise<void> {
+  await clearSignedSessionCookie();
 }
 
 export async function authenticateWithBadge(
@@ -417,7 +545,7 @@ export async function authenticateWithBadge(
     return { success: false, error: "4-digit CAC PIN is required." };
   }
 
-  return withTransaction(async (client) => {
+  const result = await withTransaction<AuthResult>(async (client) => {
     const res = await client.query(
       "SELECT * FROM users WHERE UPPER(badge_id) = $1 AND is_active = TRUE LIMIT 1",
       [normalizedBadge]
@@ -430,16 +558,17 @@ export async function authenticateWithBadge(
     }
 
     const user = mapUserRow(res.rows[0]);
+    const safeUser = mapSafeUserRow(res.rows[0]);
     const hashedAttempt = sha256Hex(trimmedPin);
 
     if (hashedAttempt !== user.pin_hash) {
       await appendAuditLogTx(client, {
-        actor: user,
+        actor: safeUser,
         action: "AUTH_PIN_FAILED",
         entity_table: "users",
-        entity_id: user.id,
+        entity_id: safeUser.id,
         severity: "WARNING",
-        details: `Failed CAC PIN authentication attempt for ${user.badge_id}.`,
+        details: `Failed CAC PIN authentication attempt for ${safeUser.badge_id}.`,
       });
       return {
         success: false,
@@ -449,10 +578,10 @@ export async function authenticateWithBadge(
     }
 
     const updatedRes = await client.query(
-      "UPDATE users SET last_login_at = NOW() WHERE id = $1 RETURNING *",
-      [user.id]
+      `UPDATE users SET last_login_at = NOW() WHERE id = $1 RETURNING ${SAFE_USER_COLUMNS}`,
+      [safeUser.id]
     );
-    const updatedUser = mapUserRow(updatedRes.rows[0]);
+    const updatedUser = mapSafeUserRow(updatedRes.rows[0]);
 
     await appendAuditLogTx(client, {
       actor: updatedUser,
@@ -463,14 +592,19 @@ export async function authenticateWithBadge(
       details: `CAC/PIV session verified for ${updatedUser.full_name} (${updatedUser.role}).`,
     });
 
-    return { success: true, user: toSafeUser(updatedUser) };
+    return { success: true, user: updatedUser };
   });
+
+  if (result.success && result.user) {
+    await setSignedSessionCookie(result.user.badge_id, result.user.role);
+  }
+  return result;
 }
 
 export async function switchDemoRole(role: UserRole): Promise<AuthResult> {
-  return withTransaction(async (client) => {
+  const result = await withTransaction<AuthResult>(async (client) => {
     const res = await client.query(
-      "SELECT * FROM users WHERE role = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1",
+      `SELECT ${SAFE_USER_COLUMNS} FROM users WHERE role = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1`,
       [role]
     );
     if (res.rows.length === 0) {
@@ -480,12 +614,12 @@ export async function switchDemoRole(role: UserRole): Promise<AuthResult> {
       };
     }
 
-    const user = mapUserRow(res.rows[0]);
+    const user = mapSafeUserRow(res.rows[0]);
     const updatedRes = await client.query(
-      "UPDATE users SET last_login_at = NOW() WHERE id = $1 RETURNING *",
+      `UPDATE users SET last_login_at = NOW() WHERE id = $1 RETURNING ${SAFE_USER_COLUMNS}`,
       [user.id]
     );
-    const updatedUser = mapUserRow(updatedRes.rows[0]);
+    const updatedUser = mapSafeUserRow(updatedRes.rows[0]);
 
     await appendAuditLogTx(client, {
       actor: updatedUser,
@@ -496,106 +630,23 @@ export async function switchDemoRole(role: UserRole): Promise<AuthResult> {
       details: `Demo session switched to ${updatedUser.badge_id} (${updatedUser.role}).`,
     });
 
-    return { success: true, user: toSafeUser(updatedUser) };
+    return { success: true, user: updatedUser };
   });
+
+  if (result.success && result.user) {
+    await setSignedSessionCookie(result.user.badge_id, result.user.role);
+  }
+  return result;
 }
 
 export async function resetDemoDatabase(): Promise<void> {
+  const session = await readSignedSessionCookie();
+  if (!session) {
+    throw new Error(
+      "Authenticated CAC/PIV session required to reset the demo database."
+    );
+  }
   await resetAndSeedPostgresDb();
-}
-
-export async function resetDemoEnvironment(): Promise<void> {
-  await resetDemoDatabase();
-}
-
-// ----------------------------------------------------------------------------
-// Core 12-Table Typed Read Services
-// ----------------------------------------------------------------------------
-
-export async function listPartners(): Promise<PartnerRecord[]> {
-  const res = await dbQuery("SELECT * FROM partners ORDER BY created_at ASC");
-  return res.rows.map(mapPartnerRow);
-}
-
-export async function listContracts(): Promise<ContractRecord[]> {
-  const res = await dbQuery(
-    "SELECT * FROM contracts ORDER BY created_at DESC, contract_number ASC"
-  );
-  return res.rows.map(mapContractRow);
-}
-
-export async function listBlueprints(): Promise<BlueprintRecord[]> {
-  const res = await dbQuery("SELECT * FROM blueprints ORDER BY created_at ASC");
-  return res.rows.map(mapBlueprintRow);
-}
-
-export async function listBallisticSimulations(): Promise<
-  BallisticSimulationRecord[]
-> {
-  const res = await dbQuery(
-    "SELECT * FROM ballistic_simulations ORDER BY simulated_at ASC"
-  );
-  return res.rows.map(mapSimulationRow);
-}
-
-export async function listInventoryItems(): Promise<InventoryItemRecord[]> {
-  const res = await dbQuery(
-    "SELECT * FROM inventory_items ORDER BY sku ASC"
-  );
-  return res.rows.map(mapInventoryRow);
-}
-
-export async function listEquipmentAssets(): Promise<EquipmentAssetRecord[]> {
-  const res = await dbQuery(
-    "SELECT * FROM equipment_assets ORDER BY asset_code ASC"
-  );
-  return res.rows.map(mapEquipmentRow);
-}
-
-export async function listProductionBatches(): Promise<
-  ProductionBatchRecord[]
-> {
-  const res = await dbQuery(
-    "SELECT * FROM production_batches ORDER BY started_at ASC NULLS LAST, batch_code ASC"
-  );
-  return res.rows.map(mapBatchRow);
-}
-
-export async function listBatchBomUsage(): Promise<BatchBomUsageRecord[]> {
-  const res = await dbQuery(
-    "SELECT * FROM batch_bom_usage ORDER BY deducted_at ASC"
-  );
-  return res.rows.map(mapBatchBomRow);
-}
-
-export async function listLiveFireTests(): Promise<LiveFireTestRecord[]> {
-  const res = await dbQuery(
-    "SELECT * FROM live_fire_tests ORDER BY tested_at ASC"
-  );
-  return res.rows.map(mapLiveFireRow);
-}
-
-export async function listItarDispatches(): Promise<ItarDispatchRecord[]> {
-  const res = await dbQuery(
-    "SELECT * FROM itar_dispatches ORDER BY dispatch_code ASC"
-  );
-  return res.rows.map(mapItarDispatchRow);
-}
-
-export async function listAuditLogs(): Promise<AuditLogRecord[]> {
-  const res = await dbQuery("SELECT * FROM audit_logs ORDER BY seq_no DESC");
-  return res.rows.map(mapAuditLogRow);
-}
-
-export async function getInfrastructureHealth(): Promise<
-  InfrastructureNodeHealth[]
-> {
-  const start = performance.now();
-  const eqRes = await dbQuery(
-    "SELECT * FROM equipment_assets WHERE asset_type = 'CNC_MILL'"
-  );
-  const latencyMs = performance.now() - start;
-  return buildInfrastructureNodes(eqRes.rows.map(mapEquipmentRow), latencyMs);
 }
 
 // ----------------------------------------------------------------------------
@@ -603,7 +654,10 @@ export async function getInfrastructureHealth(): Promise<
 // ----------------------------------------------------------------------------
 
 export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
-  const start = performance.now();
+  const pingStart = performance.now();
+  await dbQuery("SELECT 1");
+  const pingLatencyMs = performance.now() - pingStart;
+
   const [
     contractsRes,
     partnersRes,
@@ -620,7 +674,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
       "SELECT * FROM contracts ORDER BY created_at DESC, contract_number ASC"
     ),
     dbQuery("SELECT * FROM partners ORDER BY created_at ASC"),
-    dbQuery("SELECT * FROM users ORDER BY created_at ASC"),
+    dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users ORDER BY created_at ASC`),
     dbQuery(
       "SELECT * FROM production_batches ORDER BY started_at DESC NULLS LAST, batch_code ASC"
     ),
@@ -631,13 +685,12 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     dbQuery("SELECT * FROM audit_logs ORDER BY seq_no ASC"),
     dbQuery("SELECT log_id FROM audit_tamper_backups LIMIT 1"),
   ]);
-  const latencyMs = performance.now() - start;
 
   const contracts = contractsRes.rows.map(mapContractRow);
   const partners = partnersRes.rows.map(mapPartnerRow);
   const partnerMap = new Map(partners.map((p) => [p.id, p]));
   const userMap = new Map(
-    usersRes.rows.map(mapUserRow).map((u) => [u.id, toSafeUser(u)])
+    usersRes.rows.map(mapSafeUserRow).map((u) => [u.id, u])
   );
   const batches = batchesRes.rows.map(mapBatchRow);
   const equipment = equipmentRes.rows.map(mapEquipmentRow);
@@ -650,7 +703,7 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
     allAuditsAsc,
     backupRes.rows.length > 0
   );
-  const infrastructure = buildInfrastructureNodes(equipment, latencyMs);
+  const infrastructure = buildInfrastructureNodes(equipment, pingLatencyMs);
 
   const contractRows: ContractPipelineRow[] = contracts.map((contract) => {
     const partner = partnerMap.get(contract.partner_id);
@@ -774,12 +827,9 @@ export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
 // ----------------------------------------------------------------------------
 
 export async function getContractsModuleData(): Promise<ContractsModuleData> {
-  const [contracts, partnersRes] = await Promise.all([
-    loadContractPipelineRows(),
-    dbQuery("SELECT * FROM partners ORDER BY created_at ASC"),
-  ]);
+  const { rows: contracts, partners: partnersList } =
+    await loadContractPipelineRows();
 
-  const partnersList = partnersRes.rows.map(mapPartnerRow);
   const partners: PartnerDirectoryRow[] = partnersList.map((partner) => {
     const partnerContracts = contracts.filter(
       (row) => row.contract.partner_id === partner.id
@@ -875,7 +925,7 @@ export async function registerPartner(
       return { ok: true, data: record, audit_id: audit.id };
     });
   } catch (err) {
-    if (isPgUniqueViolation(err)) {
+    if (pgUniqueConstraint(err)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
@@ -892,6 +942,13 @@ export async function togglePartnerItarVerification(
   verify: boolean,
   ddtcCode?: string
 ): Promise<ServiceResult<PartnerRecord>> {
+  if (!isValidUuid(partnerId)) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Partner record not found.",
+    };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "ITAR_OFFICER",
@@ -916,7 +973,7 @@ export async function togglePartnerItarVerification(
     const nextDdtc = verify
       ? ddtcCode?.trim() ||
         existing.ddtc_registration_code ||
-        `DDTC-2026-${existing.cage_code}`
+        `DDTC-${currentUtcYear()}-${existing.cage_code}`
       : existing.ddtc_registration_code;
 
     const updatedRes = await client.query(
@@ -963,6 +1020,7 @@ export async function submitNewBid(
 ): Promise<ServiceResult<ContractRecord>> {
   const contractNumber = input.contract_number.trim().toUpperCase();
   const title = input.title.trim();
+  const targetDate = input.target_delivery_date?.trim() || "2027-06-30";
 
   if (!contractNumber || !title) {
     return {
@@ -971,11 +1029,33 @@ export async function submitNewBid(
       error: "Contract number and program title are required.",
     };
   }
-  if (input.contract_value_usd <= 0 || input.quantity_units <= 0) {
+  if (!isValidUuid(input.partner_id)) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Selected defense partner was not found.",
+    };
+  }
+  if (
+    !Number.isFinite(input.contract_value_usd) ||
+    input.contract_value_usd <= 0 ||
+    input.contract_value_usd > MAX_CONTRACT_VALUE_USD ||
+    !Number.isFinite(input.quantity_units) ||
+    input.quantity_units <= 0 ||
+    input.quantity_units > MAX_QUANTITY_UNITS
+  ) {
     return {
       ok: false,
       code: "VALIDATION_ERROR",
-      error: "Contract value and unit quantity must be greater than zero.",
+      error:
+        "Contract value ($1–$999B) and unit quantity (1–10,000,000) must be valid positive numbers.",
+    };
+  }
+  if (!isValidIsoDate(targetDate)) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Target delivery date must be a valid YYYY-MM-DD calendar date.",
     };
   }
 
@@ -1029,7 +1109,7 @@ export async function submitNewBid(
           Math.round(input.quantity_units),
           input.classification,
           input.itar_controlled,
-          input.target_delivery_date || "2027-06-30",
+          targetDate,
         ]
       );
 
@@ -1047,7 +1127,7 @@ export async function submitNewBid(
       return { ok: true, data: record, audit_id: audit.id };
     });
   } catch (err) {
-    if (isPgUniqueViolation(err)) {
+    if (pgUniqueConstraint(err)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
@@ -1058,10 +1138,251 @@ export async function submitNewBid(
   }
 }
 
+export async function updateBidContract(
+  actorBadgeId: string,
+  contractId: string,
+  input: UpdateBidInput
+): Promise<ServiceResult<ContractRecord>> {
+  if (!isValidUuid(contractId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
+  const contractNumber = input.contract_number.trim().toUpperCase();
+  const title = input.title.trim();
+  const targetDate = input.target_delivery_date?.trim() || "";
+
+  if (!contractNumber || !title) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Contract number and program title are required.",
+    };
+  }
+  if (!isValidUuid(input.partner_id)) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Selected defense partner was not found.",
+    };
+  }
+  if (
+    !Number.isFinite(input.contract_value_usd) ||
+    input.contract_value_usd <= 0 ||
+    input.contract_value_usd > MAX_CONTRACT_VALUE_USD ||
+    !Number.isFinite(input.quantity_units) ||
+    input.quantity_units <= 0 ||
+    input.quantity_units > MAX_QUANTITY_UNITS
+  ) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error:
+        "Contract value ($1–$999B) and unit quantity (1–10,000,000) must be valid positive numbers.",
+    };
+  }
+  if (!isValidIsoDate(targetDate)) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Target delivery date must be a valid YYYY-MM-DD calendar date.",
+    };
+  }
+
+  try {
+    return await withTransaction(async (client) => {
+      const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+        "CONTRACTING_DIRECTOR",
+      ]);
+      if (!auth.ok) {
+        return { ok: false, code: "FORBIDDEN", error: auth.error };
+      }
+
+      const cRes = await client.query(
+        "SELECT * FROM contracts WHERE id = $1 FOR UPDATE",
+        [contractId]
+      );
+      if (cRes.rows.length === 0) {
+        return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+      }
+      const existing = mapContractRow(cRes.rows[0]);
+      if (existing.stage !== "BID_SUBMITTED") {
+        return {
+          ok: false,
+          code: "STAGE_GATE_VIOLATION",
+          error: `Only pre-award BID_SUBMITTED contracts can be edited (${existing.contract_number} is at ${existing.stage}).`,
+        };
+      }
+
+      const partnerRes = await client.query(
+        "SELECT * FROM partners WHERE id = $1 LIMIT 1",
+        [input.partner_id]
+      );
+      if (partnerRes.rows.length === 0) {
+        return {
+          ok: false,
+          code: "NOT_FOUND",
+          error: "Selected defense partner was not found.",
+        };
+      }
+      const partner = mapPartnerRow(partnerRes.rows[0]);
+
+      const dup = await client.query(
+        "SELECT id FROM contracts WHERE UPPER(contract_number) = $1 AND id <> $2 LIMIT 1",
+        [contractNumber, existing.id]
+      );
+      if (dup.rows.length > 0) {
+        return {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          error: `Contract number "${contractNumber}" already exists.`,
+        };
+      }
+
+      const updatedRes = await client.query(
+        `UPDATE contracts
+         SET contract_number = $2,
+             title = $3,
+             partner_id = $4,
+             contract_value_usd = $5,
+             quantity_units = $6,
+             classification = $7,
+             itar_controlled = $8,
+             target_delivery_date = $9::date,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [
+          existing.id,
+          contractNumber,
+          title,
+          partner.id,
+          Math.round(input.contract_value_usd),
+          Math.round(input.quantity_units),
+          input.classification,
+          input.itar_controlled,
+          targetDate,
+        ]
+      );
+      const updated = mapContractRow(updatedRes.rows[0]);
+
+      // Keep any pre-existing unverified-partner hold synchronized if partner changed
+      await client.query(
+        `UPDATE itar_dispatches
+         SET partner_id = $2,
+             clearance_status = CASE WHEN $3 THEN 'PENDING_REVIEW' ELSE 'HOLD_UNVERIFIED_PARTNER' END
+         WHERE contract_id = $1 AND clearance_status IN ('HOLD_UNVERIFIED_PARTNER', 'PENDING_REVIEW')`,
+        [updated.id, partner.id, partner.itar_verified]
+      );
+
+      const audit = await appendAuditLogTx(client, {
+        actor: auth.actor,
+        action: "CONTRACT_BID_UPDATED",
+        entity_table: "contracts",
+        entity_id: updated.id,
+        severity: "INFO",
+        details: `Updated pre-award bid ${updated.contract_number} (${partner.organization_name}, $${updated.contract_value_usd.toLocaleString()}, ${updated.quantity_units.toLocaleString()} units, due ${updated.target_delivery_date}).`,
+        ip_source: "SIPR-10.42.1.11",
+      });
+
+      return { ok: true, data: updated, audit_id: audit.id };
+    });
+  } catch (err) {
+    if (pgUniqueConstraint(err)) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Contract number "${contractNumber}" already exists.`,
+      };
+    }
+    throw err;
+  }
+}
+
+export async function withdrawBidContract(
+  actorBadgeId: string,
+  contractId: string
+): Promise<ServiceResult<{ id: string; contract_number: string }>> {
+  if (!isValidUuid(contractId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "CONTRACTING_DIRECTOR",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 FOR UPDATE",
+      [contractId]
+    );
+    if (cRes.rows.length === 0) {
+      return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+    }
+    const existing = mapContractRow(cRes.rows[0]);
+    if (existing.stage !== "BID_SUBMITTED") {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Cannot withdraw ${existing.contract_number}: only pre-award BID_SUBMITTED bids can be withdrawn (current stage: ${existing.stage}).`,
+      };
+    }
+
+    const childRes = await client.query<{
+      bp_cnt: number;
+      batch_cnt: number;
+      test_cnt: number;
+    }>(
+      `SELECT
+         (SELECT COUNT(*)::int FROM blueprints WHERE contract_id = $1) AS bp_cnt,
+         (SELECT COUNT(*)::int FROM production_batches WHERE contract_id = $1) AS batch_cnt,
+         (SELECT COUNT(*)::int FROM live_fire_tests WHERE contract_id = $1) AS test_cnt`,
+      [existing.id]
+    );
+    const counts = childRes.rows[0];
+    if (
+      Number(counts?.bp_cnt ?? 0) > 0 ||
+      Number(counts?.batch_cnt ?? 0) > 0 ||
+      Number(counts?.test_cnt ?? 0) > 0
+    ) {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Cannot withdraw ${existing.contract_number}: downstream engineering or manufacturing records exist.`,
+      };
+    }
+
+    await client.query(
+      "DELETE FROM itar_dispatches WHERE contract_id = $1 AND clearance_status <> 'DISPATCHED'",
+      [existing.id]
+    );
+    await client.query("DELETE FROM contracts WHERE id = $1", [existing.id]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CONTRACT_BID_WITHDRAWN",
+      entity_table: "contracts",
+      entity_id: existing.id,
+      severity: "WARNING",
+      details: `Withdrew pre-award bid ${existing.contract_number} ("${existing.title}", $${existing.contract_value_usd.toLocaleString()}).`,
+      ip_source: "SIPR-10.42.1.11",
+    });
+
+    return {
+      ok: true,
+      data: { id: existing.id, contract_number: existing.contract_number },
+      audit_id: audit.id,
+    };
+  });
+}
+
 export async function awardContract(
   actorBadgeId: string,
   contractId: string
 ): Promise<ServiceResult<ContractRecord>> {
+  if (!isValidUuid(contractId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "CONTRACTING_DIRECTOR",
@@ -1122,20 +1443,46 @@ export async function awardContract(
 // ----------------------------------------------------------------------------
 
 export async function getEngineeringModuleData(): Promise<EngineeringModuleData> {
-  const [allRows, blueprintsRes, simsRes, cadRes] = await Promise.all([
-    loadContractPipelineRows(),
-    dbQuery("SELECT * FROM blueprints ORDER BY created_at ASC"),
-    dbQuery(
-      "SELECT * FROM ballistic_simulations ORDER BY simulated_at DESC"
-    ),
-    dbQuery(
-      "SELECT * FROM equipment_assets WHERE asset_type IN ('AIRGAPPED_CAD', 'COMPUTE_BLADE') ORDER BY asset_code ASC"
-    ),
-  ]);
+  const [contractsRes, partnersRes, usersRes, blueprintsRes, simsRes, cadRes] =
+    await Promise.all([
+      dbQuery(
+        "SELECT * FROM contracts WHERE stage <> 'BID_SUBMITTED' ORDER BY created_at DESC, contract_number ASC"
+      ),
+      dbQuery("SELECT * FROM partners ORDER BY created_at ASC"),
+      dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users ORDER BY created_at ASC`),
+      dbQuery("SELECT * FROM blueprints ORDER BY created_at ASC"),
+      dbQuery(
+        "SELECT * FROM ballistic_simulations ORDER BY simulated_at DESC"
+      ),
+      dbQuery(
+        "SELECT * FROM equipment_assets WHERE asset_type IN ('AIRGAPPED_CAD', 'COMPUTE_BLADE') ORDER BY asset_code ASC"
+      ),
+    ]);
 
-  const eligible = allRows.filter(
-    (row) => row.contract.stage !== "BID_SUBMITTED"
+  const partnerMap = new Map(
+    partnersRes.rows.map(mapPartnerRow).map((p) => [p.id, p])
   );
+  const userMap = new Map(
+    usersRes.rows.map(mapSafeUserRow).map((u) => [u.id, u])
+  );
+
+  const eligible: ContractPipelineRow[] = contractsRes.rows
+    .map(mapContractRow)
+    .map((contract) => {
+      const partner = partnerMap.get(contract.partner_id);
+      if (!partner) {
+        throw new Error(
+          `Missing partner ${contract.partner_id} for contract ${contract.id}`
+        );
+      }
+      return {
+        contract,
+        partner,
+        director: userMap.get(contract.assigned_director_id) ?? null,
+        active_batch_code: null,
+        itar_clearance_status: null,
+      };
+    });
 
   return {
     eligible_contracts: eligible,
@@ -1154,6 +1501,13 @@ export async function registerBlueprint(
   const revision = input.revision.trim().toUpperCase() || "REV-1.0";
   const materialSpec = input.material_spec.trim();
 
+  if (!isValidUuid(input.contract_id)) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Target contract not found.",
+    };
+  }
   if (!code || !title || !materialSpec) {
     return {
       ok: false,
@@ -1161,11 +1515,19 @@ export async function registerBlueprint(
       error: "Blueprint code, title, and material specification are required.",
     };
   }
-  if (input.caliber_mm <= 0 || input.mass_grams <= 0) {
+  if (
+    !Number.isFinite(input.caliber_mm) ||
+    input.caliber_mm <= 0 ||
+    input.caliber_mm > 1000 ||
+    !Number.isFinite(input.mass_grams) ||
+    input.mass_grams <= 0 ||
+    input.mass_grams > 1_000_000
+  ) {
     return {
       ok: false,
       code: "VALIDATION_ERROR",
-      error: "Caliber (mm) and mass (grams) must be positive values.",
+      error:
+        "Caliber (0.1–1,000 mm) and mass (1–1,000,000 g) must be valid positive values.",
     };
   }
 
@@ -1210,7 +1572,7 @@ export async function registerBlueprint(
       const checksumSource =
         input.file_hash_payload && input.file_hash_payload.length > 0
           ? `${code}|${revision}|${input.file_hash_payload}`
-          : `${code}|${revision}|${title}|${input.caliber_mm}|${input.mass_grams}|${now}`;
+          : `${code}|${revision}|${title}|${input.caliber_mm}|${input.mass_grams}`;
 
       const inserted = await client.query(
         `INSERT INTO blueprints (
@@ -1249,7 +1611,7 @@ export async function registerBlueprint(
       return { ok: true, data: record, audit_id: audit.id };
     });
   } catch (err) {
-    if (isPgUniqueViolation(err)) {
+    if (pgUniqueConstraint(err)) {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
@@ -1264,6 +1626,35 @@ export async function saveBallisticSimulation(
   actorBadgeId: string,
   input: SaveSimulationInput
 ): Promise<ServiceResult<BallisticSimulationRecord>> {
+  if (!isValidUuid(input.blueprint_id)) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Selected blueprint not found.",
+    };
+  }
+  if (
+    !Number.isFinite(input.muzzle_velocity_mps) ||
+    input.muzzle_velocity_mps < 50 ||
+    input.muzzle_velocity_mps > 4000 ||
+    !Number.isFinite(input.projectile_mass_g) ||
+    input.projectile_mass_g < 1 ||
+    input.projectile_mass_g > 100_000 ||
+    !Number.isFinite(input.launch_angle_deg) ||
+    input.launch_angle_deg < 1 ||
+    input.launch_angle_deg > 89 ||
+    !Number.isFinite(input.drag_coefficient) ||
+    input.drag_coefficient <= 0 ||
+    input.drag_coefficient > 2
+  ) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error:
+        "Ballistic parameters are outside valid physical solver bounds.",
+    };
+  }
+
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "LEAD_ENGINEER",
@@ -1298,7 +1689,9 @@ export async function saveBallisticSimulation(
       };
     }
 
-    let cadAssetId = input.equipment_asset_id;
+    let cadAssetId = isValidUuid(input.equipment_asset_id)
+      ? input.equipment_asset_id
+      : undefined;
     if (cadAssetId) {
       const check = await client.query(
         "SELECT id FROM equipment_assets WHERE id = $1 LIMIT 1",
@@ -1389,6 +1782,9 @@ export async function verifyDesignAndUnlockFabrication(
   actorBadgeId: string,
   contractId: string
 ): Promise<ServiceResult<ContractRecord>> {
+  if (!isValidUuid(contractId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "LEAD_ENGINEER",
@@ -1491,7 +1887,7 @@ export async function getManufacturingModuleData(): Promise<ManufacturingModuleD
     dbQuery("SELECT * FROM partners"),
     dbQuery("SELECT * FROM blueprints ORDER BY created_at ASC"),
     dbQuery("SELECT * FROM equipment_assets ORDER BY asset_code ASC"),
-    dbQuery("SELECT * FROM users"),
+    dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users`),
     dbQuery("SELECT * FROM inventory_items ORDER BY sku ASC"),
     dbQuery(
       "SELECT * FROM production_batches ORDER BY started_at DESC NULLS LAST, batch_code DESC"
@@ -1503,7 +1899,7 @@ export async function getManufacturingModuleData(): Promise<ManufacturingModuleD
   const partners = partnersRes.rows.map(mapPartnerRow);
   const blueprints = blueprintsRes.rows.map(mapBlueprintRow);
   const equipment = equipmentRes.rows.map(mapEquipmentRow);
-  const users = usersRes.rows.map(mapUserRow);
+  const users = usersRes.rows.map(mapSafeUserRow);
   const inventory = inventoryRes.rows.map(mapInventoryRow);
   const allBatches = batchesRes.rows.map(mapBatchRow);
   const allBom = bomRes.rows.map(mapBatchBomRow);
@@ -1565,7 +1961,8 @@ export async function getManufacturingModuleData(): Promise<ManufacturingModuleD
         (b) => b.status === "QUEUED"
       ).length;
       const contractBlueprints = blueprints.filter(
-        (b) => b.contract_id === contract.id
+        (b) =>
+          b.contract_id === contract.id && b.verification_status === "VERIFIED"
       );
 
       return {
@@ -1591,16 +1988,34 @@ export async function launchProductionBatch(
   actorBadgeId: string,
   input: LaunchBatchInput
 ): Promise<ServiceResult<ProductionBatchRecord>> {
-  if (!Number.isFinite(input.target_quantity) || input.target_quantity <= 0) {
+  if (
+    !isValidUuid(input.contract_id) ||
+    !isValidUuid(input.blueprint_id) ||
+    !isValidUuid(input.equipment_asset_id)
+  ) {
     return {
       ok: false,
       code: "VALIDATION_ERROR",
-      error: "Target batch quantity must be greater than zero.",
+      error: "Select a valid contract, verified blueprint, and CNC mill asset.",
+    };
+  }
+  if (
+    !Number.isFinite(input.target_quantity) ||
+    input.target_quantity <= 0 ||
+    input.target_quantity > MAX_QUANTITY_UNITS
+  ) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Target batch quantity must be a positive integer.",
     };
   }
 
   const validAllocations = input.bom_allocations.filter(
-    (a) => a.inventory_item_id && a.quantity_allocated > 0
+    (a) =>
+      isValidUuid(a.inventory_item_id) &&
+      Number.isFinite(a.quantity_allocated) &&
+      a.quantity_allocated > 0
   );
   if (validAllocations.length === 0) {
     return {
@@ -1661,6 +2076,13 @@ export async function launchProductionBatch(
       };
     }
     const blueprint = mapBlueprintRow(bpRes.rows[0]);
+    if (blueprint.verification_status !== "VERIFIED") {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Blueprint ${blueprint.blueprint_code} (${blueprint.revision}) is ${blueprint.verification_status}. Only VERIFIED blueprints can be dispatched to 5-axis CNC fabrication.`,
+      };
+    }
 
     const eqRes = await client.query(
       "SELECT * FROM equipment_assets WHERE id = $1 FOR UPDATE",
@@ -1674,11 +2096,18 @@ export async function launchProductionBatch(
       };
     }
     const asset = mapEquipmentRow(eqRes.rows[0]);
+    if (asset.asset_type !== "CNC_MILL") {
+      return {
+        ok: false,
+        code: "EQUIPMENT_UNAVAILABLE",
+        error: `Asset ${asset.asset_code} (${asset.asset_type}) is not a CNC milling unit. Select an ONLINE 5-Axis CNC Mill.`,
+      };
+    }
     if (asset.status !== "ONLINE") {
       return {
         ok: false,
         code: "EQUIPMENT_UNAVAILABLE",
-        error: `Equipment ${asset.asset_code} is currently ${asset.status}. Select an ONLINE asset.`,
+        error: `Equipment ${asset.asset_code} is currently ${asset.status}. Select an ONLINE CNC mill.`,
       };
     }
 
@@ -1710,15 +2139,10 @@ export async function launchProductionBatch(
       }
     }
 
-    const cntRes = await client.query<{ cnt: number }>(
-      "SELECT COUNT(*)::int AS cnt FROM production_batches"
+    const batchCode = await generateUniqueBatchCodeTx(
+      client,
+      contract.contract_number
     );
-    const batchNum = String(Number(cntRes.rows[0]?.cnt ?? 0) + 1).padStart(
-      3,
-      "0"
-    );
-    const contractSuffix = contract.contract_number.slice(-4);
-    const batchCode = `LOT-2026-${contractSuffix}-${batchNum}`;
 
     const insertedBatch = await client.query(
       `INSERT INTO production_batches (
@@ -1798,6 +2222,9 @@ export async function advanceBatchMachining(
   actorBadgeId: string,
   batchId: string
 ): Promise<ServiceResult<ProductionBatchRecord>> {
+  if (!isValidUuid(batchId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "MFG_TECH",
@@ -1823,6 +2250,13 @@ export async function advanceBatchMachining(
         ok: false,
         code: "VALIDATION_ERROR",
         error: `Only IN_PROGRESS batches can advance machining (current status: ${batch.status}).`,
+      };
+    }
+    if (batch.completed_quantity >= batch.target_quantity) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Batch ${batch.batch_code} has reached 100% (${batch.completed_quantity}/${batch.target_quantity} units). Click "Complete batch" to finalize and release the CNC unit.`,
       };
     }
 
@@ -1869,6 +2303,9 @@ export async function logBatchDefect(
   actorBadgeId: string,
   batchId: string
 ): Promise<ServiceResult<ProductionBatchRecord>> {
+  if (!isValidUuid(batchId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "MFG_TECH",
@@ -1889,11 +2326,14 @@ export async function logBatchDefect(
       };
     }
     const batch = mapBatchRow(bRes.rows[0]);
-    if (batch.status === "COMPLETED") {
+    if (batch.status === "COMPLETED" || batch.status === "QUEUED") {
       return {
         ok: false,
         code: "VALIDATION_ERROR",
-        error: "Cannot log machining defects on an already completed batch.",
+        error:
+          batch.status === "COMPLETED"
+            ? "Cannot log machining defects on an already completed batch."
+            : "Start the queued batch before logging machining defects.",
       };
     }
 
@@ -1922,6 +2362,9 @@ export async function setBatchStatus(
   batchId: string,
   nextStatus: Extract<ProductionBatchStatus, "IN_PROGRESS" | "HALTED">
 ): Promise<ServiceResult<ProductionBatchRecord>> {
+  if (!isValidUuid(batchId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "MFG_TECH",
@@ -2008,6 +2451,9 @@ export async function completeProductionBatch(
   actorBadgeId: string,
   batchId: string
 ): Promise<ServiceResult<ProductionBatchRecord>> {
+  if (!isValidUuid(batchId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "MFG_TECH",
@@ -2081,6 +2527,9 @@ export async function markContractFabricated(
   actorBadgeId: string,
   contractId: string
 ): Promise<ServiceResult<ContractRecord>> {
+  if (!isValidUuid(contractId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "MFG_TECH",
@@ -2160,11 +2609,18 @@ export async function restockInventoryItem(
   actorBadgeId: string,
   input: RestockMaterialInput
 ): Promise<ServiceResult<InventoryItemRecord>> {
-  if (!Number.isFinite(input.add_quantity) || input.add_quantity <= 0) {
+  if (!isValidUuid(input.inventory_item_id)) {
+    return { ok: false, code: "NOT_FOUND", error: "Inventory item not found." };
+  }
+  if (
+    !Number.isFinite(input.add_quantity) ||
+    input.add_quantity <= 0 ||
+    input.add_quantity > MAX_INVENTORY_DELTA
+  ) {
     return {
       ok: false,
       code: "VALIDATION_ERROR",
-      error: "Restock quantity must be a positive number.",
+      error: "Restock quantity must be a positive number (max 1,000,000).",
     };
   }
 
@@ -2219,6 +2675,9 @@ export async function toggleEquipmentMaintenance(
   actorBadgeId: string,
   assetId: string
 ): Promise<ServiceResult<EquipmentAssetRecord>> {
+  if (!isValidUuid(assetId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Equipment asset not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "MFG_TECH",
@@ -2283,6 +2742,9 @@ export async function logEquipmentCalibration(
   actorBadgeId: string,
   assetId: string
 ): Promise<ServiceResult<EquipmentAssetRecord>> {
+  if (!isValidUuid(assetId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Equipment asset not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "MFG_TECH",
@@ -2346,7 +2808,7 @@ export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
       "SELECT * FROM production_batches ORDER BY completed_at DESC NULLS LAST, batch_code DESC"
     ),
     dbQuery("SELECT * FROM equipment_assets"),
-    dbQuery("SELECT * FROM users"),
+    dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users`),
     dbQuery("SELECT * FROM live_fire_tests ORDER BY tested_at DESC"),
   ]);
 
@@ -2369,7 +2831,7 @@ export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
   const equipment = equipmentRes.rows.map(mapEquipmentRow);
   const equipmentMap = new Map(equipment.map((e) => [e.id, e]));
   const userMap = new Map(
-    usersRes.rows.map(mapUserRow).map((u) => [u.id, u])
+    usersRes.rows.map(mapSafeUserRow).map((u) => [u.id, u])
   );
   const allTestsDesc = testsRes.rows.map(mapLiveFireRow);
 
@@ -2438,6 +2900,13 @@ export async function runLiveFireTelemetryCapture(
   actorBadgeId: string,
   input: RunLiveFireCaptureInput
 ): Promise<ServiceResult<LiveFireTestRecord>> {
+  if (!isValidUuid(input.contract_id) || !isValidUuid(input.batch_id)) {
+    return {
+      ok: false,
+      code: "NOT_FOUND",
+      error: "Selected contract or completed batch was not found.",
+    };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "QA_INSPECTOR",
@@ -2474,7 +2943,7 @@ export async function runLiveFireTelemetryCapture(
     }
 
     const bRes = await client.query(
-      "SELECT * FROM production_batches WHERE id = $1 AND contract_id = $2 LIMIT 1",
+      "SELECT * FROM production_batches WHERE id = $1 AND contract_id = $2 AND status = 'COMPLETED' LIMIT 1",
       [input.batch_id, contract.id]
     );
     if (bRes.rows.length === 0) {
@@ -2482,7 +2951,7 @@ export async function runLiveFireTelemetryCapture(
         ok: false,
         code: "VALIDATION_ERROR",
         error:
-          "Linked completed production batch not found for this contract.",
+          "Linked COMPLETED production batch not found for this contract.",
       };
     }
     const batch = mapBatchRow(bRes.rows[0]);
@@ -2512,25 +2981,26 @@ export async function runLiveFireTelemetryCapture(
     );
     const simVel = simRes.rows[0]?.muzzle_velocity_mps;
 
-    const cntRes = await client.query<{ cnt: number }>(
+    const previewSeqRes = await client.query<{ cnt: number }>(
       "SELECT COUNT(*)::int AS cnt FROM live_fire_tests"
     );
-    const nextSeq = Number(cntRes.rows[0]?.cnt ?? 0) + 1;
+    const previewSeq = Number(previewSeqRes.rows[0]?.cnt ?? 0);
 
     const generated = generateLiveFireTelemetry({
       rounds_fired: rounds,
       inject_fault: input.inject_fault,
-      seed_offset: nextSeq - 1 + rounds,
+      seed_offset: previewSeq + rounds,
       target_velocity_mps: simVel
         ? Math.min(1650, Math.max(820, Number(simVel)))
         : 930,
     });
 
-    const suffix = contract.contract_number.slice(-4);
-    const testCode = `LFT-2026-${suffix}-${String(nextSeq).padStart(2, "0")}`;
-    const certNumber = generated.as9100_pass
-      ? `AS9100-2026-${String(4000 + nextSeq * 17).slice(-4)}`
-      : null;
+    const { testCode, certNumber, seedSeq: nextSeq } =
+      await generateUniqueLiveFireCodesTx(
+        client,
+        contract.contract_number,
+        generated.as9100_pass
+      );
 
     const defaultNotes = generated.as9100_pass
       ? `Nominal RIG-BAL-01 live-fire series (${rounds} rounds). All AS9100D pressure, velocity, and dispersion tolerances satisfied.`
@@ -2589,6 +3059,9 @@ export async function certifyAs9100AndUnlockItar(
   actorBadgeId: string,
   contractId: string
 ): Promise<ServiceResult<ContractRecord>> {
+  if (!isValidUuid(contractId)) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
   return withTransaction(async (client) => {
     const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
       "QA_INSPECTOR",
@@ -2663,7 +3136,10 @@ export async function certifyAs9100AndUnlockItar(
         "SELECT id FROM users WHERE role = 'ITAR_OFFICER' AND is_active = TRUE LIMIT 1"
       );
       const officerId = String(officerRes.rows[0]?.id ?? auth.actor.id);
-      const dispatchCode = `ITAR-2026-${contract.contract_number.slice(-4)}`;
+      const dispatchCode = await generateUniqueDispatchCodeTx(
+        client,
+        contract.contract_number
+      );
       await client.query(
         `INSERT INTO itar_dispatches (
            dispatch_code, contract_id, batch_id, partner_id, officer_id,
@@ -2721,7 +3197,7 @@ export async function getItarComplianceModuleData(): Promise<ItarComplianceModul
       "SELECT * FROM live_fire_tests WHERE as9100_pass = TRUE AND certificate_number IS NOT NULL ORDER BY tested_at DESC"
     ),
     dbQuery("SELECT * FROM production_batches"),
-    dbQuery("SELECT * FROM users"),
+    dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users`),
     dbQuery("SELECT * FROM audit_logs ORDER BY seq_no DESC"),
     dbQuery(
       "SELECT * FROM equipment_assets WHERE asset_type = 'HSM_CRYPTO' LIMIT 1"
@@ -2738,7 +3214,7 @@ export async function getItarComplianceModuleData(): Promise<ItarComplianceModul
   const batches = batchesRes.rows.map(mapBatchRow);
   const batchMap = new Map(batches.map((b) => [b.id, b]));
   const userMap = new Map(
-    usersRes.rows.map(mapUserRow).map((u) => [u.id, u])
+    usersRes.rows.map(mapSafeUserRow).map((u) => [u.id, u])
   );
 
   const relevantContracts = contracts.filter((contract) => {
@@ -2826,6 +3302,9 @@ export async function clearAndDispatchItar(
   actorBadgeId: string,
   input: ClearAndDispatchItarInput
 ): Promise<ServiceResult<ItarDispatchRecord>> {
+  if (!isValidUuid(input.contract_id)) {
+    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+  }
   const license = input.export_license_number.trim().toUpperCase();
   const manifest = input.transport_manifest_id.trim().toUpperCase();
   if (!license || !manifest) {
@@ -2907,7 +3386,7 @@ export async function clearAndDispatchItar(
 
       const dispatchCode =
         existing?.dispatch_code ??
-        `ITAR-2026-${contract.contract_number.slice(-4)}`;
+        (await generateUniqueDispatchCodeTx(client, contract.contract_number));
 
       const hsmSignature = sha256Hex(
         [
@@ -2994,11 +3473,26 @@ export async function clearAndDispatchItar(
       return { ok: true, data: dispatch, audit_id: audit.id };
     });
   } catch (err) {
-    if (isPgUniqueViolation(err)) {
+    const constraint = pgUniqueConstraint(err);
+    if (constraint) {
+      if (constraint.includes("export_license")) {
+        return {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          error: `Export license "${license}" is already assigned to another sealed dispatch.`,
+        };
+      }
+      if (constraint.includes("dispatch_code")) {
+        return {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          error: "Generated dispatch code collided with an existing dispatch. Retry sealing.",
+        };
+      }
       return {
         ok: false,
         code: "VALIDATION_ERROR",
-        error: `Export license "${license}" is already assigned to another sealed dispatch.`,
+        error: "A dispatch record with these identifiers already exists.",
       };
     }
     throw err;
@@ -3015,6 +3509,10 @@ export async function simulateAuditTamper(
     if (!auth.ok) {
       return { ok: false, code: "FORBIDDEN", error: auth.error };
     }
+
+    await client.query("SELECT pg_advisory_xact_lock($1)", [
+      AUDIT_CHAIN_ADVISORY_LOCK_KEY,
+    ]);
 
     const existingBackup = await client.query<{ log_id: string }>(
       "SELECT log_id FROM audit_tamper_backups LIMIT 1 FOR UPDATE"
@@ -3074,6 +3572,10 @@ export async function restoreCleanAuditChain(
       return { ok: false as const, error: auth.error };
     }
 
+    await client.query("SELECT pg_advisory_xact_lock($1)", [
+      AUDIT_CHAIN_ADVISORY_LOCK_KEY,
+    ]);
+
     const backupRes = await client.query<{
       log_id: string;
       original_details: string;
@@ -3109,6 +3611,7 @@ export async function restoreCleanAuditChain(
 export async function getContractPdfPayload(
   contractId: string
 ): Promise<ContractPdfPayload | null> {
+  if (!isValidUuid(contractId)) return null;
   const cRes = await dbQuery("SELECT * FROM contracts WHERE id = $1 LIMIT 1", [
     contractId,
   ]);
@@ -3119,7 +3622,7 @@ export async function getContractPdfPayload(
     dbQuery("SELECT * FROM partners WHERE id = $1 LIMIT 1", [
       contract.partner_id,
     ]),
-    dbQuery("SELECT * FROM users WHERE id = $1 LIMIT 1", [
+    dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users WHERE id = $1 LIMIT 1`, [
       contract.assigned_director_id,
     ]),
     dbQuery(
@@ -3130,7 +3633,7 @@ export async function getContractPdfPayload(
 
   if (pRes.rows.length === 0) return null;
   const partner = mapPartnerRow(pRes.rows[0]);
-  const director = uRes.rows[0] ? mapUserRow(uRes.rows[0]) : null;
+  const director = uRes.rows[0] ? mapSafeUserRow(uRes.rows[0]) : null;
 
   return {
     contract,
@@ -3145,6 +3648,7 @@ export async function getContractPdfPayload(
 export async function getAs9100PdfPayload(
   testId: string
 ): Promise<As9100PdfPayload | null> {
+  if (!isValidUuid(testId)) return null;
   const tRes = await dbQuery(
     "SELECT * FROM live_fire_tests WHERE id = $1 LIMIT 1",
     [testId]
@@ -3162,7 +3666,9 @@ export async function getAs9100PdfPayload(
     dbQuery("SELECT * FROM equipment_assets WHERE id = $1 LIMIT 1", [
       test.rig_asset_id,
     ]),
-    dbQuery("SELECT * FROM users WHERE id = $1 LIMIT 1", [test.inspector_id]),
+    dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users WHERE id = $1 LIMIT 1`, [
+      test.inspector_id,
+    ]),
   ]);
 
   if (cRes.rows.length === 0) return null;
@@ -3175,7 +3681,7 @@ export async function getAs9100PdfPayload(
   const partner = mapPartnerRow(pRes.rows[0]);
   const batch = bRes.rows[0] ? mapBatchRow(bRes.rows[0]) : null;
   const rig = rigRes.rows[0] ? mapEquipmentRow(rigRes.rows[0]) : null;
-  const inspector = uRes.rows[0] ? mapUserRow(uRes.rows[0]) : null;
+  const inspector = uRes.rows[0] ? mapSafeUserRow(uRes.rows[0]) : null;
 
   return {
     test,
@@ -3193,6 +3699,7 @@ export async function getAs9100PdfPayload(
 export async function getItarManifestPdfPayload(
   contractId: string
 ): Promise<ItarManifestPdfPayload | null> {
+  if (!isValidUuid(contractId)) return null;
   const [cRes, dRes] = await Promise.all([
     dbQuery("SELECT * FROM contracts WHERE id = $1 LIMIT 1", [contractId]),
     dbQuery("SELECT * FROM itar_dispatches WHERE contract_id = $1 LIMIT 1", [
@@ -3220,7 +3727,7 @@ export async function getItarManifestPdfPayload(
        LIMIT 1`,
       [contract.id]
     ),
-    dbQuery("SELECT * FROM users WHERE id = $1 LIMIT 1", [
+    dbQuery(`SELECT ${SAFE_USER_COLUMNS} FROM users WHERE id = $1 LIMIT 1`, [
       dispatch.officer_id,
     ]),
     dbQuery(
@@ -3231,7 +3738,7 @@ export async function getItarManifestPdfPayload(
   if (pRes.rows.length === 0) return null;
   const partner = mapPartnerRow(pRes.rows[0]);
   const batch = bRes.rows[0] ? mapBatchRow(bRes.rows[0]) : null;
-  const officer = uRes.rows[0] ? mapUserRow(uRes.rows[0]) : null;
+  const officer = uRes.rows[0] ? mapSafeUserRow(uRes.rows[0]) : null;
 
   return {
     dispatch,
@@ -3248,165 +3755,4 @@ export async function getItarManifestPdfPayload(
       : "HSM-SEC-01",
     generated_at: new Date().toISOString(),
   };
-}
-
-// ----------------------------------------------------------------------------
-// Module Stub Summary
-// ----------------------------------------------------------------------------
-
-export async function getModuleStubSummary(
-  route: Exclude<PortalRoutePath, "/dashboard">
-): Promise<ModuleStubSummary> {
-  switch (route) {
-    case "/contracts": {
-      const [contracts, partners] = await Promise.all([
-        listContracts(),
-        listPartners(),
-      ]);
-      const partnerMap = new Map(partners.map((p) => [p.id, p]));
-      const unverified = partners.filter((p) => !p.itar_verified);
-      return {
-        route,
-        total_primary_records: contracts.length,
-        primary_metric_label: "Defense Contracts",
-        secondary_metric_value: `${partners.length} Partners`,
-        secondary_metric_label: `${unverified.length} ITAR Unverified`,
-        alert_count: unverified.length,
-        alert_summary:
-          unverified.length > 0
-            ? `${unverified.map((p) => p.organization_name).join(", ")} flagged as ITAR unverified.`
-            : null,
-        recent_items: contracts.map((c) => ({
-          id: c.id,
-          code: c.contract_number,
-          label: `${c.title} — ${partnerMap.get(c.partner_id)?.organization_name ?? ""}`,
-          status: c.stage.replaceAll("_", " "),
-          tone:
-            c.stage === "ITAR_DISPATCHED" || c.stage === "AS9100_CERTIFIED"
-              ? "emerald"
-              : c.stage === "BID_SUBMITTED"
-                ? "amber"
-                : "navy",
-        })),
-      };
-    }
-
-    case "/engineering": {
-      const [blueprints, sims] = await Promise.all([
-        listBlueprints(),
-        listBallisticSimulations(),
-      ]);
-      const passedSims = sims.filter((s) => s.passed_threshold).length;
-      return {
-        route,
-        total_primary_records: blueprints.length,
-        primary_metric_label: "Classified Blueprints",
-        secondary_metric_value: `${passedSims}/${sims.length} Passed`,
-        secondary_metric_label: "Ballistic Simulations",
-        alert_count: 0,
-        alert_summary: null,
-        recent_items: blueprints.map((b) => ({
-          id: b.id,
-          code: b.blueprint_code,
-          label: `${b.title} (${b.revision}, ${b.cad_format})`,
-          status: b.verification_status,
-          tone: b.verification_status === "VERIFIED" ? "emerald" : "amber",
-        })),
-      };
-    }
-
-    case "/manufacturing": {
-      const [batches, inventory] = await Promise.all([
-        listProductionBatches(),
-        listInventoryItems(),
-      ]);
-      const lowStock = inventory.filter(
-        (i) => i.quantity_on_hand <= i.reorder_level
-      );
-      const activeBatches = batches.filter(
-        (b) => b.status === "IN_PROGRESS" || b.status === "QUEUED"
-      ).length;
-      return {
-        route,
-        total_primary_records: batches.length,
-        primary_metric_label: "Production Batches",
-        secondary_metric_value: `${activeBatches} Active / ${inventory.length} SKUs`,
-        secondary_metric_label: "CNC & ERP Ledger",
-        alert_count: lowStock.length,
-        alert_summary:
-          lowStock.length > 0
-            ? `${lowStock[0].item_name} at ${lowStock[0].quantity_on_hand} ${lowStock[0].unit_of_measure} (reorder level: ${lowStock[0].reorder_level} ${lowStock[0].unit_of_measure}).`
-            : null,
-        recent_items: batches.map((b) => ({
-          id: b.id,
-          code: b.batch_code,
-          label: `${b.completed_quantity}/${b.target_quantity} units (${b.scada_spindle_rpm ? `${b.scada_spindle_rpm} RPM` : b.status})`,
-          status: b.status.replaceAll("_", " "),
-          tone: b.status === "COMPLETED" ? "emerald" : "amber",
-        })),
-      };
-    }
-
-    case "/qa-testing": {
-      const tests = await listLiveFireTests();
-      const passed = tests.filter((t) => t.as9100_pass).length;
-      const failed = tests.length - passed;
-      return {
-        route,
-        total_primary_records: tests.length,
-        primary_metric_label: "Live-Fire Test Runs",
-        secondary_metric_value: `${Math.round((passed / Math.max(tests.length, 1)) * 1000) / 10}% Pass`,
-        secondary_metric_label: "AS9100 Compliance",
-        alert_count: failed,
-        alert_summary:
-          failed > 0
-            ? `${failed} historic test variance recorded on RIG-BAL-01 (resolved via retest).`
-            : null,
-        recent_items: tests.slice(-4).reverse().map((t) => ({
-          id: t.id,
-          code: t.test_code,
-          label: `${t.mean_velocity_mps} m/s | ${t.peak_pressure_mpa} MPa | ${t.dispersion_moa} MOA`,
-          status: t.as9100_pass ? "AS9100 PASS" : "FAIL VARIANCE",
-          tone: t.as9100_pass ? "emerald" : "crimson",
-        })),
-      };
-    }
-
-    case "/itar-compliance": {
-      const [dispatches, partners, audits] = await Promise.all([
-        listItarDispatches(),
-        listPartners(),
-        listAuditLogs(),
-      ]);
-      const partnerMap = new Map(partners.map((p) => [p.id, p]));
-      const holds = dispatches.filter(
-        (d) => d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
-      );
-      return {
-        route,
-        total_primary_records: dispatches.length,
-        primary_metric_label: "ITAR Dispatches",
-        secondary_metric_value: `${audits.length} Hash-Chained Logs`,
-        secondary_metric_label: "SHA-256 Audit Trail",
-        alert_count: holds.length,
-        alert_summary:
-          holds.length > 0
-            ? `${holds.length} dispatch on mandatory ITAR HOLD (unverified DDTC partner).`
-            : null,
-        recent_items: dispatches.map((d) => ({
-          id: d.id,
-          code: d.dispatch_code,
-          label: `${partnerMap.get(d.partner_id)?.organization_name ?? "Partner"} — ${d.export_license_number ?? "No License Issued"}`,
-          status: d.clearance_status.replaceAll("_", " "),
-          tone:
-            d.clearance_status === "DISPATCHED" ||
-            d.clearance_status === "CLEARED"
-              ? "emerald"
-              : d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
-                ? "crimson"
-                : "amber",
-        })),
-      };
-    }
-  }
 }

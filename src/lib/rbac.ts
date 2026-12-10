@@ -96,7 +96,6 @@ export interface RoleMetadata {
   label: string;
   shortBadge: string;
   primaryRoute: PortalRoutePath;
-  accentClass: string;
   scopeSummary: string;
 }
 
@@ -106,7 +105,6 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
     label: "Contracting Director",
     shortBadge: "DIR",
     primaryRoute: "/contracts",
-    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
     scopeSummary: "Owns BP1 bidding, federal procurement contracts, and partner awards",
   },
   LEAD_ENGINEER: {
@@ -114,7 +112,6 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
     label: "Lead Weapons Engineer",
     shortBadge: "ENG",
     primaryRoute: "/engineering",
-    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
     scopeSummary: "Owns BP2 classified CAD blueprints and ballistic simulation gates",
   },
   MFG_TECH: {
@@ -122,7 +119,6 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
     label: "Manufacturing Tech",
     shortBadge: "MFG",
     primaryRoute: "/manufacturing",
-    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
     scopeSummary: "Owns BP3 5-axis CNC fabrication batches, SCADA control, and BOM stock",
   },
   QA_INSPECTOR: {
@@ -130,7 +126,6 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
     label: "Ballistics QA Inspector",
     shortBadge: "QA",
     primaryRoute: "/qa-testing",
-    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
     scopeSummary: "Owns BP4 live-fire ballistic telemetry tests and AS9100 certification",
   },
   ITAR_OFFICER: {
@@ -138,7 +133,6 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
     label: "ITAR Compliance Officer",
     shortBadge: "ITAR",
     primaryRoute: "/itar-compliance",
-    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
     scopeSummary: "Owns BP5 DDTC/ITAR export clearance, HSM seals, and audit chain",
   },
   ADMIN: {
@@ -146,7 +140,6 @@ export const ROLE_METADATA: Record<UserRole, RoleMetadata> = {
     label: "Defense System Admin",
     shortBadge: "ADM",
     primaryRoute: "/dashboard",
-    accentClass: "bg-white/[0.06] text-[var(--chrome-text-primary)] border-[var(--chrome-hairline-strong)]",
     scopeSummary: "Full cross-layer command authority across BP1–BP5 and SIPRNet nodes",
   },
 };

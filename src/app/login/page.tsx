@@ -15,6 +15,7 @@ import {
 import { ClassificationBanner } from "@/components/layout/ClassificationBanner";
 import { useAuth } from "@/context/AuthContext";
 import { getDemoPinHint } from "@/lib/ieds-service";
+import { extractErrorMessage } from "@/lib/format";
 import { PORTAL_ROUTES, ROLE_METADATA } from "@/lib/rbac";
 import type { ClearanceLevel, UserRole } from "@/types/ieds";
 import { InfinitechMark } from "@/components/ui/InfinitechMark";
@@ -50,6 +51,8 @@ export default function LoginPage() {
     demoUsers,
     isHydrated,
     isAuthenticating,
+    authError,
+    retryHydration,
     loginWithBadge,
     switchRole,
   } = useAuth();
@@ -62,7 +65,11 @@ export default function LoginPage() {
   const [demoPinHint, setDemoPinHint] = useState("2026");
 
   useEffect(() => {
-    void getDemoPinHint().then(setDemoPinHint);
+    void getDemoPinHint()
+      .then(setDemoPinHint)
+      .catch(() => {
+        // Retain default demo PIN hint if server action fails transiently
+      });
   }, []);
 
   useEffect(() => {
@@ -74,34 +81,49 @@ export default function LoginPage() {
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
-    const res = await loginWithBadge(badgeId, pin);
-    if (res.success && res.user) {
-      const meta = ROLE_METADATA[res.user.role];
-      toast.success(
-        `Authenticated as ${meta.label}`,
-        `${res.user.full_name} · ${res.user.badge_id}`
-      );
-      router.push("/dashboard");
-    } else {
+    try {
+      const res = await loginWithBadge(badgeId, pin);
+      if (res.success && res.user) {
+        const meta = ROLE_METADATA[res.user.role];
+        toast.success(
+          `Authenticated as ${meta.label}`,
+          `${res.user.full_name} · ${res.user.badge_id}`
+        );
+        router.push("/dashboard");
+      } else {
+        setErrorMsg(
+          res.error ??
+            "Authentication failed. Verify your CAC badge ID and 4-digit PIN."
+        );
+      }
+    } catch (err) {
       setErrorMsg(
-        res.error ??
-          "Authentication failed. Verify your CAC badge ID and 4-digit PIN."
+        extractErrorMessage(
+          err,
+          "Authentication service did not respond. Retry in a moment."
+        )
       );
     }
   }
 
   async function handleQuickSwitch(role: UserRole) {
     setErrorMsg(null);
-    const res = await switchRole(role);
-    if (res.success && res.user) {
-      const meta = ROLE_METADATA[res.user.role];
-      toast.success(
-        `Authenticated as ${meta.label}`,
-        `${res.user.full_name} · ${res.user.badge_id}`
+    try {
+      const res = await switchRole(role);
+      if (res.success && res.user) {
+        const meta = ROLE_METADATA[res.user.role];
+        toast.success(
+          `Authenticated as ${meta.label}`,
+          `${res.user.full_name} · ${res.user.badge_id}`
+        );
+        router.push("/dashboard");
+      } else {
+        setErrorMsg(res.error ?? "Unable to elevate demo session.");
+      }
+    } catch (err) {
+      setErrorMsg(
+        extractErrorMessage(err, "Unable to elevate demo session.")
       );
-      router.push("/dashboard");
-    } else {
-      setErrorMsg(res.error ?? "Unable to elevate demo session.");
     }
   }
 
@@ -456,54 +478,72 @@ export default function LoginPage() {
                 className="ieds-accordion"
               >
                 <div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-[var(--hairline)] divide-y divide-[var(--hairline)] sm:divide-y-0">
-                    {demoUsers.map((demoUser, idx) => {
-                      const meta = ROLE_METADATA[demoUser.role];
-                      const stageTag = stageBadgeForRole(demoUser.role);
-                      const isRightCol = idx % 2 === 1;
-                      const isFirstRow = idx < 2;
-
-                      return (
-                        <button
-                          key={demoUser.badge_id}
-                          type="button"
-                          disabled={isAuthenticating}
-                          onClick={() => handleQuickSwitch(demoUser.role)}
-                          className={`ieds-press group flex flex-col justify-between px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-page)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] disabled:opacity-50 cursor-pointer ${
-                            isRightCol ? "sm:border-l sm:border-[var(--hairline)]" : ""
-                          } ${
-                            !isFirstRow ? "sm:border-t sm:border-[var(--hairline)]" : ""
-                          }`}
+                  {demoUsers.length === 0 ? (
+                    <div className="border-t border-[var(--hairline)] px-4 py-4 text-xs text-[var(--text-secondary)] flex items-center justify-between gap-3">
+                      <span>
+                        {authError ??
+                          "Loading pre-seeded CAC accounts from database…"}
+                      </span>
+                      {authError && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void retryHydration()}
                         >
-                          <div className="flex items-center justify-between gap-2 w-full">
-                            <span
-                              translate="no"
-                              className="font-mono-tabular text-xs font-medium text-[var(--accent)]"
-                            >
-                              {demoUser.badge_id}
-                            </span>
-                            <span
-                              translate="no"
-                              className="rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-page)] px-1.5 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--text-secondary)] whitespace-nowrap"
-                            >
-                              {stageTag}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 text-[13px] font-medium text-[var(--text-primary)]">
-                            {meta.label}
-                          </div>
-                          <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-                            <span className="truncate">
-                              {demoUser.full_name}
-                            </span>
-                            <span className="shrink-0 font-mono-tabular text-[11px] whitespace-nowrap">
-                              {formatClearance(demoUser.clearance_level)}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                          Retry
+                        </Button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-[var(--hairline)] divide-y divide-[var(--hairline)] sm:divide-y-0">
+                      {demoUsers.map((demoUser, idx) => {
+                        const meta = ROLE_METADATA[demoUser.role];
+                        const stageTag = stageBadgeForRole(demoUser.role);
+                        const isRightCol = idx % 2 === 1;
+                        const isFirstRow = idx < 2;
+
+                        return (
+                          <button
+                            key={demoUser.badge_id}
+                            type="button"
+                            disabled={isAuthenticating}
+                            onClick={() => handleQuickSwitch(demoUser.role)}
+                            className={`ieds-press group flex flex-col justify-between px-3.5 py-3 text-left transition-colors hover:bg-[var(--surface-page)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)] disabled:opacity-50 cursor-pointer ${
+                              isRightCol ? "sm:border-l sm:border-[var(--hairline)]" : ""
+                            } ${
+                              !isFirstRow ? "sm:border-t sm:border-[var(--hairline)]" : ""
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 w-full">
+                              <span
+                                translate="no"
+                                className="font-mono-tabular text-xs font-medium text-[var(--accent)]"
+                              >
+                                {demoUser.badge_id}
+                              </span>
+                              <span
+                                translate="no"
+                                className="rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-page)] px-1.5 py-0.5 font-mono-tabular text-[10px] font-medium text-[var(--text-secondary)] whitespace-nowrap"
+                              >
+                                {stageTag}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 text-[13px] font-medium text-[var(--text-primary)]">
+                              {meta.label}
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                              <span className="truncate">
+                                {demoUser.full_name}
+                              </span>
+                              <span className="shrink-0 font-mono-tabular text-[11px] whitespace-nowrap">
+                                {formatClearance(demoUser.clearance_level)}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

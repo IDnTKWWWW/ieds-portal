@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Lock, RefreshCw } from "lucide-react";
 import type { UserRole } from "@/types/ieds";
 import { ROLE_METADATA } from "@/lib/rbac";
+import { extractErrorMessage } from "@/lib/format";
 import { useAuth } from "@/context/AuthContext";
 import { Button } from "@/components/ui/Button";
 import { toast } from "@/components/ui/ToastProvider";
@@ -42,6 +43,11 @@ export function ReadOnlyBanner({
           res.error ?? "Demo role switch failed"
         );
       }
+    } catch (err) {
+      toast.error(
+        "Unable to switch session",
+        extractErrorMessage(err, "Demo role switch failed")
+      );
     } finally {
       setSwitching(false);
     }

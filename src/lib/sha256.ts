@@ -96,6 +96,28 @@ export function sha256Hex(message: string): string {
     .join("");
 }
 
+export function buildAuditPreimage(payload: {
+  prev_hash: string;
+  id: string;
+  actor_badge_id: string;
+  action: string;
+  entity_table: string;
+  entity_id: string;
+  details: string;
+  created_at: string;
+}): string {
+  return [
+    payload.prev_hash,
+    payload.id,
+    payload.actor_badge_id,
+    payload.action,
+    payload.entity_table,
+    payload.entity_id,
+    payload.details,
+    payload.created_at,
+  ].join("|");
+}
+
 export function computeAuditEntryHash(payload: {
   prev_hash: string;
   id: string;
@@ -106,15 +128,5 @@ export function computeAuditEntryHash(payload: {
   details: string;
   created_at: string;
 }): string {
-  const canonical = [
-    payload.prev_hash,
-    payload.id,
-    payload.actor_badge_id,
-    payload.action,
-    payload.entity_table,
-    payload.entity_id,
-    payload.details,
-    payload.created_at,
-  ].join("|");
-  return sha256Hex(canonical);
+  return sha256Hex(buildAuditPreimage(payload));
 }

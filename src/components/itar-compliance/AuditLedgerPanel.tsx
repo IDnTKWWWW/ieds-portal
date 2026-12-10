@@ -21,8 +21,14 @@ import type {
   EquipmentAssetRecord,
 } from "@/types/ieds";
 import { ROLE_METADATA } from "@/lib/rbac";
-import { formatPlural, formatUtcTimestamp } from "@/lib/format";
+import { buildAuditPreimage } from "@/lib/sha256";
+import {
+  formatPlural,
+  formatShortId,
+  formatUtcTimestamp,
+} from "@/lib/format";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { TacticalModal } from "@/components/shared/TacticalModal";
 import { Button } from "@/components/ui/Button";
 import { inputStyles } from "@/components/ui/Field";
 import {
@@ -63,10 +69,12 @@ const SEVERITY_WEIGHT: Record<AuditSeverity, number> = {
 };
 
 function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  // Neutralize spreadsheet formula injection (OWASP CSV Security) before RFC-4180 quoting
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return value;
+  return safe;
 }
 
 function buildAuditCsv(records: AuditLogRecord[]): string {
@@ -80,6 +88,7 @@ function buildAuditCsv(records: AuditLogRecord[]): string {
     "entity_table",
     "entity_id",
     "details",
+    "ip_source",
     "prev_hash",
     "entry_hash",
   ];
@@ -96,6 +105,7 @@ function buildAuditCsv(records: AuditLogRecord[]): string {
         log.entity_table,
         log.entity_id,
         log.details,
+        log.ip_source,
         log.prev_hash,
         log.entry_hash,
       ]
@@ -143,6 +153,8 @@ export function AuditLedgerPanel({
   const [prevPropQuery, setPrevPropQuery] = useState(searchQuery);
   const [sort, setSort] = useState<SortState<AuditSortKey>>(DEFAULT_SORT);
   const [copiedLogId, setCopiedLogId] = useState<string | null>(null);
+  const [inspectedLog, setInspectedLog] = useState<AuditLogRecord | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   if (searchQuery.trim() !== prevPropQuery.trim()) {
     setPrevPropQuery(searchQuery);
@@ -232,7 +244,10 @@ export function AuditLedgerPanel({
     const csv = buildAuditCsv(sorted);
     const stamp = new Date().toISOString().slice(0, 10);
     const filename = `ieds-audit-ledger-${stamp}.csv`;
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    // Prepend UTF-8 BOM so Windows Excel renders Unicode symbols cleanly
+    const blob = new Blob(["\uFEFF" + csv], {
+      type: "text/csv;charset=utf-8;",
+    });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -245,6 +260,21 @@ export function AuditLedgerPanel({
       "Audit ledger CSV exported",
       `${formatPlural(sorted.length, "record")} · ${filename}`
     );
+  }
+
+  function handleCopyInspectorValue(
+    key: string,
+    label: string,
+    value: string
+  ) {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(value);
+    }
+    setCopiedField(key);
+    toast.info(`${label} copied`, `${value.slice(0, 28)}…`);
+    window.setTimeout(() => {
+      setCopiedField((prev) => (prev === key ? null : prev));
+    }, 1600);
   }
 
   function handleCopyHash(log: AuditLogRecord) {
@@ -470,7 +500,7 @@ export function AuditLedgerPanel({
               aria-hidden="true"
             />
             <input
-              type="search"
+              type="text"
               name="audit_search"
               aria-label="Search cryptographic audit ledger"
               autoComplete="off"
@@ -492,7 +522,7 @@ export function AuditLedgerPanel({
             )}
           </div>
 
-          <div className="max-w-full overflow-x-auto">
+          <div className="min-w-0 max-w-full overflow-x-auto">
             <SegmentedTabs
               items={SEVERITY_TABS}
               value={severityFilter}
@@ -575,16 +605,18 @@ export function AuditLedgerPanel({
                       >
                         <td className="px-5 py-3.5 whitespace-nowrap">
                           <div className="flex items-center gap-2">
-                            <span
-                              translate="no"
-                              className={`font-mono-tabular text-xs font-medium ${
+                            <button
+                              type="button"
+                              onClick={() => setInspectedLog(log)}
+                              title={`Inspect full cryptographic entry ${log.id}`}
+                              className={`ieds-press rounded-[4px] font-mono-tabular text-xs font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer ${
                                 isBroken
                                   ? "text-[var(--status-fail)]"
                                   : "text-[var(--accent)]"
                               }`}
                             >
-                              {log.id}
-                            </span>
+                              <span translate="no">{log.id}</span>
+                            </button>
                             {isBroken && (
                               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--status-fail)]">
                                 <AlertTriangle
@@ -637,9 +669,10 @@ export function AuditLedgerPanel({
                         <td className="px-4 py-3.5 max-w-md">
                           <div
                             translate="no"
+                            title={`${log.entity_table} · ${log.entity_id}`}
                             className="font-mono-tabular text-xs text-[var(--text-muted)]"
                           >
-                            {log.entity_table} · {log.entity_id}
+                            {log.entity_table} · {formatShortId(log.entity_id)}
                           </div>
                           <div
                             className={`mt-0.5 text-xs leading-relaxed ${
@@ -712,6 +745,255 @@ export function AuditLedgerPanel({
           </>
         )}
       </section>
+
+      {/* Read-Only Cryptographic Audit Entry Detail Inspector Modal */}
+      <TacticalModal
+        open={Boolean(inspectedLog)}
+        onClose={() => setInspectedLog(null)}
+        badge={
+          inspectedLog
+            ? `DO5 · ${inspectedLog.id} (${inspectedLog.severity})`
+            : undefined
+        }
+        title={
+          inspectedLog
+            ? `Audit entry ${inspectedLog.id}`
+            : "Audit entry details"
+        }
+        subtitle="Full untruncated record metadata, FIPS 180-4 SHA-256 chain hashes, and canonical verification pre-image"
+        maxWidthClass="max-w-2xl"
+      >
+        {inspectedLog &&
+          (() => {
+            const inspectedBroken = brokenLogId === inspectedLog.id;
+            const roleLabel =
+              ROLE_METADATA[inspectedLog.actor_role]?.label ??
+              inspectedLog.actor_role;
+            const preimage = buildAuditPreimage({
+              prev_hash: inspectedLog.prev_hash,
+              id: inspectedLog.id,
+              actor_badge_id: inspectedLog.actor_badge_id,
+              action: inspectedLog.action,
+              entity_table: inspectedLog.entity_table,
+              entity_id: inspectedLog.entity_id,
+              details: inspectedLog.details,
+              created_at: inspectedLog.created_at,
+            });
+
+            return (
+              <div className="space-y-4 text-xs">
+                {/* Structured Record Metadata Sheet */}
+                <dl className="divide-y divide-[var(--hairline)] overflow-hidden rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-page)]">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 px-4 py-2.5">
+                    <dt className="sm:col-span-3 font-medium text-[var(--text-muted)]">
+                      Action &amp; status
+                    </dt>
+                    <dd className="sm:col-span-9 flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        translate="no"
+                        className="font-mono-tabular font-medium text-[var(--text-primary)]"
+                      >
+                        {inspectedLog.action}
+                      </span>
+                      <StatusBadge
+                        label={
+                          inspectedBroken
+                            ? "Tampered"
+                            : SEVERITY_LABELS[inspectedLog.severity]
+                        }
+                        tone={
+                          inspectedBroken ||
+                          inspectedLog.severity === "CRITICAL"
+                            ? "crimson"
+                            : inspectedLog.severity === "WARNING"
+                              ? "amber"
+                              : "emerald"
+                        }
+                      />
+                    </dd>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 px-4 py-2.5">
+                    <dt className="sm:col-span-3 font-medium text-[var(--text-muted)]">
+                      Actor &amp; node
+                    </dt>
+                    <dd className="sm:col-span-9 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[var(--text-primary)]">
+                      <span translate="no" className="font-mono-tabular font-medium">
+                        {inspectedLog.actor_badge_id}
+                      </span>
+                      <span className="text-[var(--text-secondary)]">
+                        ({roleLabel})
+                      </span>
+                      <span aria-hidden="true" className="text-[var(--text-muted)]">
+                        ·
+                      </span>
+                      <span
+                        translate="no"
+                        className="font-mono-tabular text-[var(--text-muted)]"
+                      >
+                        {inspectedLog.ip_source}
+                      </span>
+                    </dd>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 px-4 py-2.5">
+                    <dt className="sm:col-span-3 font-medium text-[var(--text-muted)]">
+                      UTC timestamp
+                    </dt>
+                    <dd
+                      translate="no"
+                      className="sm:col-span-9 font-mono-tabular text-[var(--text-primary)]"
+                    >
+                      {inspectedLog.created_at}
+                    </dd>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 px-4 py-2.5">
+                    <dt className="sm:col-span-3 font-medium text-[var(--text-muted)]">
+                      Target entity
+                    </dt>
+                    <dd
+                      translate="no"
+                      className="sm:col-span-9 break-all font-mono-tabular text-[var(--text-primary)]"
+                    >
+                      {inspectedLog.entity_table} · {inspectedLog.entity_id}
+                    </dd>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4 px-4 py-2.5">
+                    <dt className="sm:col-span-3 font-medium text-[var(--text-muted)]">
+                      Event details
+                    </dt>
+                    <dd
+                      className={`sm:col-span-9 leading-relaxed ${
+                        inspectedBroken
+                          ? "font-medium text-[var(--status-fail)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      {inspectedLog.details}
+                    </dd>
+                  </div>
+                </dl>
+
+                {/* Cryptographic Hash Chain Verification Block */}
+                <div className="divide-y divide-[var(--hairline)] overflow-hidden rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-card)]">
+                  <div className="px-4 py-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text-secondary)]">
+                        Previous link (prev_hash)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyInspectorValue(
+                            "prev",
+                            "prev_hash",
+                            inspectedLog.prev_hash
+                          )
+                        }
+                        className="ieds-press inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--surface-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      >
+                        {copiedField === "prev" ? (
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {copiedField === "prev" ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                    <code
+                      translate="no"
+                      className="block break-all font-mono-tabular text-[11px] text-[var(--text-muted)]"
+                    >
+                      {inspectedLog.prev_hash}
+                    </code>
+                  </div>
+
+                  <div className="px-4 py-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text-secondary)]">
+                        Sealed digest (entry_hash)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyInspectorValue(
+                            "entry",
+                            "entry_hash",
+                            inspectedLog.entry_hash
+                          )
+                        }
+                        className="ieds-press inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--surface-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      >
+                        {copiedField === "entry" ? (
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {copiedField === "entry" ? "Copied" : "Copy"}
+                      </button>
+                    </div>
+                    <code
+                      translate="no"
+                      className={`block break-all font-mono-tabular text-[11px] font-medium ${
+                        inspectedBroken
+                          ? "text-[var(--status-fail)]"
+                          : "text-[var(--status-pass)]"
+                      }`}
+                    >
+                      {inspectedLog.entry_hash}
+                    </code>
+                  </div>
+
+                  <div className="bg-[var(--surface-page)]/70 px-4 py-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-[var(--text-secondary)]">
+                        Canonical SHA-256 pre-image
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyInspectorValue(
+                            "preimage",
+                            "Canonical pre-image",
+                            preimage
+                          )
+                        }
+                        className="ieds-press inline-flex items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)] hover:bg-[var(--surface-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] cursor-pointer"
+                      >
+                        {copiedField === "preimage" ? (
+                          <Check className="h-3 w-3" aria-hidden="true" />
+                        ) : (
+                          <Copy className="h-3 w-3" aria-hidden="true" />
+                        )}
+                        {copiedField === "preimage"
+                          ? "Copied pre-image"
+                          : "Copy canonical pre-image"}
+                      </button>
+                    </div>
+                    <code
+                      translate="no"
+                      className="block max-h-24 overflow-y-auto break-all rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-card)] px-2.5 py-2 font-mono-tabular text-[11px] text-[var(--text-secondary)]"
+                    >
+                      {preimage}
+                    </code>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end border-t border-[var(--hairline)] pt-3">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setInspectedLog(null)}
+                  >
+                    Close
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
+      </TacticalModal>
     </div>
   );
 }

@@ -22,7 +22,12 @@ import {
   MAX_SAFE_CHAMBER_PRESSURE_MPA,
   MAX_SAFE_STRESS_FACTOR,
 } from "@/lib/physics";
-import { formatDecimal, formatInteger } from "@/lib/format";
+import {
+  extractErrorMessage,
+  formatDecimal,
+  formatInteger,
+  formatShortId,
+} from "@/lib/format";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { Button } from "@/components/ui/Button";
 import {
@@ -297,20 +302,27 @@ export function BallisticSimulatorPanel({
     setLaunchAngle(Math.min(45, Math.max(1, run.launch_angle_deg)));
     setDragCoeff(Math.min(0.55, Math.max(0.15, run.drag_coefficient)));
     toast.info(
-      `Loaded run ${run.id.toUpperCase()}`,
+      `Loaded run ${formatShortId(run.id, "SIM")}`,
       `${run.muzzle_velocity_mps} m/s · ${run.projectile_mass_g} g · ${run.launch_angle_deg}°`
     );
   }
 
   async function handleSave() {
     if (!selectedBlueprint) return;
-    await onSaveSimulation({
-      blueprint_id: selectedBlueprint.id,
-      muzzle_velocity_mps: muzzleVelocity,
-      projectile_mass_g: projectileMass,
-      launch_angle_deg: launchAngle,
-      drag_coefficient: dragCoeff,
-    });
+    try {
+      await onSaveSimulation({
+        blueprint_id: selectedBlueprint.id,
+        muzzle_velocity_mps: muzzleVelocity,
+        projectile_mass_g: projectileMass,
+        launch_angle_deg: launchAngle,
+        drag_coefficient: dragCoeff,
+      });
+    } catch (err) {
+      toast.error(
+        "Simulation save failed",
+        extractErrorMessage(err, "Unable to save simulation run.")
+      );
+    }
   }
 
   const curveColor = liveSim.passed_threshold ? "#4CC38A" : "#E5484D";
@@ -802,9 +814,10 @@ export function BallisticSimulatorPanel({
                         <div className="flex items-center gap-2.5">
                           <span
                             translate="no"
+                            title={run.id}
                             className="font-mono-tabular font-medium text-[var(--accent)]"
                           >
-                            {run.id.toUpperCase()}
+                            {formatShortId(run.id, "SIM")}
                           </span>
                           <StatusBadge
                             label={run.passed_threshold ? "Pass" : "Fail"}

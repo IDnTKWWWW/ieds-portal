@@ -68,383 +68,488 @@
   --font-mono: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
-html {
-  -webkit-tap-highlight-color: transparent;
-}
-
-@media (pointer: fine) {
+@layer base {
   html {
-    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
   }
-}
 
-html,
-body {
-  background-color: var(--surface-page);
-  color: var(--text-primary);
-  font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  caret-color: var(--accent);
-  scrollbar-color: rgba(17, 24, 39, 0.22) transparent;
-  overflow-x: clip;
-}
-
-::selection {
-  background-color: rgba(11, 19, 84, 0.16);
-  color: var(--text-primary);
-}
-
-.ieds-scope-deck ::selection,
-aside ::selection {
-  background-color: rgba(56, 189, 248, 0.28);
-  color: #ffffff;
-}
-
-.ieds-scope-deck,
-aside {
-  caret-color: #38bdf8;
-  scrollbar-color: rgba(238, 240, 245, 0.18) transparent;
-}
-
-a {
-  text-underline-offset: 0.18em;
-}
-
-h1,
-h2 {
-  text-wrap: balance;
-}
-
-p {
-  text-wrap: pretty;
-}
-
-/* Calibrated Operate-mode fixed rem role scale */
-.ieds-h1 {
-  font-size: 1.625rem;
-  font-weight: 500;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-}
-
-.ieds-h2 {
-  font-size: 0.9375rem;
-  font-weight: 500;
-  line-height: 1.35;
-  letter-spacing: -0.01em;
-}
-
-.ieds-display {
-  font-size: 1.5rem;
-  font-weight: 500;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-}
-
-.ieds-dark-copy {
-  letter-spacing: 0.01em;
-  line-height: 1.5;
-}
-
-/* Flush hairline metrology decks & unified metric rails */
-.ieds-scope-deck {
-  overflow: hidden;
-  border-radius: 16px;
-  border: 1px solid var(--scope-hairline);
-  background-color: var(--scope-bg);
-  color: var(--chrome-text-primary);
-  box-shadow: var(--shadow-sm);
-}
-
-.ieds-metric-rail {
-  overflow: hidden;
-  border-radius: 14px;
-  border: 1px solid var(--hairline);
-  background-color: var(--surface-card);
-  box-shadow: var(--shadow-sm);
-}
-
-/* Coarse-pointer 44x44px hit-area expansion without desktop visual bloat */
-.ieds-touch-target {
-  position: relative;
-}
-
-@media (pointer: coarse) {
-  .ieds-touch-target::before {
-    content: "";
-    position: absolute;
-    inset: -6px;
-    min-width: 44px;
-    min-height: 44px;
-    margin: auto;
+  @media (pointer: fine) {
+    html {
+      overscroll-behavior: none;
+    }
   }
-}
 
-button,
-a,
-input,
-select,
-textarea,
-summary {
-  touch-action: manipulation;
-}
-
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
-  scroll-margin-top: 4rem;
-}
-
-.font-mono-tabular {
-  font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-.tabular-nums-sans {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Tactile press feedback (Emil Design-Eng) */
-.ieds-press {
-  transition-property: transform, background-color, border-color, color, opacity;
-  transition-duration: 150ms;
-  transition-timing-function: var(--ease-out);
-}
-
-.ieds-press:active:not(:disabled) {
-  transform: scale(0.97);
-}
-
-/* Hover-guarded button surface tokens (touch-safe) */
-.ieds-btn-primary {
-  background-color: var(--accent);
-  color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-}
-.ieds-btn-secondary {
-  background-color: var(--surface-card);
-  color: var(--text-primary);
-  border: 1px solid var(--hairline-strong);
-  box-shadow: var(--shadow-sm);
-}
-.ieds-btn-ghost {
-  background-color: transparent;
-  color: var(--text-secondary);
-}
-.ieds-btn-success {
-  background-color: var(--status-pass);
-  color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-}
-.ieds-btn-danger {
-  background-color: var(--status-fail);
-  color: #ffffff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-}
-.ieds-btn-chrome {
-  background-color: rgba(238, 240, 245, 0.04);
-  color: var(--chrome-text-primary);
-  border: 1px solid var(--chrome-hairline-strong);
-}
-.ieds-btn-chrome-ghost {
-  background-color: transparent;
-  color: var(--chrome-text-secondary);
-  border: 1px solid transparent;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .ieds-btn-primary:hover:not(:disabled) {
-    background-color: var(--accent-hover);
+  html,
+  body {
+    background-color: var(--surface-page);
+    color: var(--text-primary);
+    font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    caret-color: var(--accent);
+    scrollbar-color: rgba(17, 24, 39, 0.22) transparent;
+    overflow-x: clip;
   }
-  .ieds-btn-secondary:hover:not(:disabled) {
-    background-color: var(--surface-raised);
-    border-color: rgba(17, 24, 39, 0.24);
-  }
-  .ieds-btn-ghost:hover:not(:disabled) {
-    background-color: var(--surface-raised);
+
+  ::selection {
+    background-color: rgba(11, 19, 84, 0.16);
     color: var(--text-primary);
   }
-  .ieds-btn-success:hover:not(:disabled) {
-    background-color: #166534;
+
+  .ieds-scope-deck ::selection,
+  aside ::selection {
+    background-color: rgba(56, 189, 248, 0.28);
+    color: #ffffff;
   }
-  .ieds-btn-danger:hover:not(:disabled) {
-    background-color: #991b1b;
+
+  .ieds-scope-deck,
+  aside {
+    caret-color: #38bdf8;
+    scrollbar-color: rgba(238, 240, 245, 0.18) transparent;
   }
-  .ieds-btn-chrome:hover:not(:disabled) {
-    background-color: var(--chrome-raised);
-    border-color: rgba(238, 240, 245, 0.22);
+
+  a {
+    text-underline-offset: 0.18em;
   }
-  .ieds-btn-chrome-ghost:hover:not(:disabled) {
-    background-color: rgba(238, 240, 245, 0.06);
+
+  h1,
+  h2 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  summary {
+    touch-action: manipulation;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    scroll-margin-top: 4rem;
+  }
+
+  input[type="search"]::-webkit-search-decoration,
+  input[type="search"]::-webkit-search-cancel-button,
+  input[type="search"]::-webkit-search-results-button,
+  input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+  }
+}
+
+@layer components {
+  /* Calibrated Operate-mode fixed rem role scale */
+  .ieds-h1 {
+    font-size: 1.625rem;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  .ieds-h2 {
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+
+  .ieds-display {
+    font-size: 1.5rem;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ieds-dark-copy {
+    letter-spacing: 0.01em;
+    line-height: 1.5;
+  }
+
+  /* Flush hairline metrology decks & unified metric rails */
+  .ieds-scope-deck {
+    overflow: hidden;
+    border-radius: 16px;
+    border: 1px solid var(--scope-hairline);
+    background-color: var(--scope-bg);
     color: var(--chrome-text-primary);
+    box-shadow: var(--shadow-sm);
   }
-  .ieds-nav-item:hover:not([data-active="true"]) {
-    background-color: rgba(238, 240, 245, 0.05);
+
+  .ieds-metric-rail {
+    overflow: hidden;
+    border-radius: 14px;
+    border: 1px solid var(--hairline);
+    background-color: var(--surface-card);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* Coarse-pointer 44x44px hit-area expansion without overriding Tailwind `absolute` */
+  .ieds-touch-target {
+    position: relative;
+  }
+
+  @media (pointer: coarse) {
+    .ieds-touch-target::before {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+    }
+  }
+
+  .font-mono-tabular {
+    font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums-sans {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Tactile press feedback (Emil Design-Eng) */
+  .ieds-press {
+    transition-property: transform, background-color, border-color, color, opacity;
+    transition-duration: 150ms;
+    transition-timing-function: var(--ease-out);
+  }
+
+  .ieds-press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* Hover-guarded button surface tokens (touch-safe) */
+  .ieds-btn-primary {
+    background-color: var(--accent);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .ieds-btn-secondary {
+    background-color: var(--surface-card);
+    color: var(--text-primary);
+    border: 1px solid var(--hairline-strong);
+    box-shadow: var(--shadow-sm);
+  }
+  .ieds-btn-ghost {
+    background-color: transparent;
+    color: var(--text-secondary);
+  }
+  .ieds-btn-success {
+    background-color: var(--status-pass);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .ieds-btn-danger {
+    background-color: var(--status-fail);
+    color: #ffffff;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .ieds-btn-chrome {
+    background-color: rgba(238, 240, 245, 0.04);
     color: var(--chrome-text-primary);
+    border: 1px solid var(--chrome-hairline-strong);
   }
-  .group:hover .ieds-hover-arrow {
-    transform: translateX(2px);
+  .ieds-btn-chrome-ghost {
+    background-color: transparent;
+    color: var(--chrome-text-secondary);
+    border: 1px solid transparent;
   }
-}
 
-/* Smooth Grid Accordion (Login Demo Role Drawer) */
-.ieds-accordion {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 220ms var(--ease-out),
-    opacity 180ms var(--ease-out);
-}
+  @media (hover: hover) and (pointer: fine) {
+    .ieds-btn-primary:hover:not(:disabled) {
+      background-color: var(--accent-hover);
+    }
+    .ieds-btn-secondary:hover:not(:disabled) {
+      background-color: var(--surface-raised);
+      border-color: rgba(17, 24, 39, 0.24);
+    }
+    .ieds-btn-ghost:hover:not(:disabled) {
+      background-color: var(--surface-raised);
+      color: var(--text-primary);
+    }
+    .ieds-btn-success:hover:not(:disabled) {
+      background-color: #166534;
+    }
+    .ieds-btn-danger:hover:not(:disabled) {
+      background-color: #991b1b;
+    }
+    .ieds-btn-chrome:hover:not(:disabled) {
+      background-color: var(--chrome-raised);
+      border-color: rgba(238, 240, 245, 0.22);
+    }
+    .ieds-btn-chrome-ghost:hover:not(:disabled) {
+      background-color: rgba(238, 240, 245, 0.06);
+      color: var(--chrome-text-primary);
+    }
+    .ieds-nav-item:hover:not([data-active="true"]) {
+      background-color: rgba(238, 240, 245, 0.05);
+      color: var(--chrome-text-primary);
+    }
+    .group:hover .ieds-hover-arrow {
+      transform: translateX(2px);
+    }
+  }
 
-.ieds-accordion[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.ieds-accordion > div {
-  overflow: hidden;
-}
-
-/* Command Palette (Crisp top-anchored dialog entrance, never scale(0)) */
-.ieds-palette-panel {
-  opacity: 1;
-  transform: scale(1) translateY(0);
-  transform-origin: top center;
-  transition:
-    opacity 180ms var(--ease-out),
-    transform 180ms var(--ease-out);
-
-  @starting-style {
+  /* Smooth Grid Accordion (Login Demo Role Drawer) */
+  .ieds-accordion {
+    display: grid;
+    grid-template-rows: 0fr;
     opacity: 0;
-    transform: scale(0.98) translateY(-6px);
+    transition:
+      grid-template-rows 220ms var(--ease-out),
+      opacity 180ms var(--ease-out);
   }
-}
 
-.ieds-palette-panel[data-state="closed"] {
-  opacity: 0;
-  transform: scale(0.985) translateY(-4px);
-  transition:
-    opacity 140ms var(--ease-out),
-    transform 140ms var(--ease-out);
-}
+  .ieds-accordion[data-open="true"] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
 
-/* Centered Modal (Asymmetric 220ms enter / 160ms exit, never scale(0)) */
-.ieds-modal-backdrop {
-  opacity: 1;
-  transition: opacity 200ms var(--ease-out);
+  .ieds-accordion > div {
+    overflow: hidden;
+  }
 
-  @starting-style {
+  /* Command Palette (Crisp top-anchored dialog entrance, never scale(0)) */
+  .ieds-palette-panel {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    transform-origin: top center;
+    transition:
+      opacity 180ms var(--ease-out),
+      transform 180ms var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+      transform: scale(0.98) translateY(-6px);
+    }
+  }
+
+  .ieds-palette-panel[data-state="closed"] {
     opacity: 0;
+    transform: scale(0.985) translateY(-4px);
+    transition:
+      opacity 140ms var(--ease-out),
+      transform 140ms var(--ease-out);
   }
-}
 
-.ieds-modal-backdrop[data-state="closed"] {
-  opacity: 0;
-  transition: opacity 160ms var(--ease-out);
-  pointer-events: none;
-}
+  /* Centered Modal (Asymmetric 220ms enter / 160ms exit, never scale(0)) */
+  .ieds-modal-backdrop {
+    opacity: 1;
+    transition: opacity 200ms var(--ease-out);
 
-.ieds-modal-panel {
-  opacity: 1;
-  transform: scale(1) translateY(0);
-  transform-origin: center;
-  transition:
-    opacity 220ms var(--ease-out),
-    transform 220ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+    }
+  }
 
-  @starting-style {
+  .ieds-modal-backdrop[data-state="closed"] {
     opacity: 0;
-    transform: scale(0.96) translateY(6px);
+    transition: opacity 160ms var(--ease-out);
+    pointer-events: none;
   }
-}
 
-.ieds-modal-panel[data-state="closed"] {
-  opacity: 0;
-  transform: scale(0.97) translateY(4px);
-  transition:
-    opacity 160ms var(--ease-out),
-    transform 160ms var(--ease-out);
-}
+  .ieds-modal-panel {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+    transform-origin: center;
+    transition:
+      opacity 220ms var(--ease-out),
+      transform 220ms var(--ease-out);
 
-/* Origin-Aware Upward Popover (Sidebar Role Switcher & Reset Confirmation) */
-.ieds-popover-up {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transform-origin: bottom center;
-  transition:
-    opacity 180ms var(--ease-out),
-    transform 180ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: scale(0.96) translateY(6px);
+    }
+  }
 
-  @starting-style {
+  .ieds-modal-panel[data-state="closed"] {
     opacity: 0;
-    transform: translateY(4px) scale(0.96);
+    transform: scale(0.97) translateY(4px);
+    transition:
+      opacity 160ms var(--ease-out),
+      transform 160ms var(--ease-out);
   }
-}
 
-/* Mobile Slide-Over Navigation Drawer */
-.ieds-drawer-backdrop {
-  opacity: 1;
-  transition: opacity 220ms var(--ease-out);
+  /* Origin-Aware Upward Popover (Sidebar Role Switcher & Reset Confirmation) */
+  .ieds-popover-up {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transform-origin: bottom center;
+    transition:
+      opacity 180ms var(--ease-out),
+      transform 180ms var(--ease-out);
 
-  @starting-style {
+    @starting-style {
+      opacity: 0;
+      transform: translateY(4px) scale(0.96);
+    }
+  }
+
+  /* Mobile Slide-Over Navigation Drawer */
+  .ieds-drawer-backdrop {
+    opacity: 1;
+    transition: opacity 220ms var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  .ieds-drawer-backdrop[data-state="closed"] {
     opacity: 0;
+    transition: opacity 180ms var(--ease-out);
+    pointer-events: none;
   }
-}
 
-.ieds-drawer-backdrop[data-state="closed"] {
-  opacity: 0;
-  transition: opacity 180ms var(--ease-out);
-  pointer-events: none;
-}
+  .ieds-drawer-panel {
+    transform: translateX(0);
+    transition: transform 260ms var(--ease-drawer);
 
-.ieds-drawer-panel {
-  transform: translateX(0);
-  transition: transform 260ms var(--ease-drawer);
+    @starting-style {
+      transform: translateX(-100%);
+    }
+  }
 
-  @starting-style {
+  .ieds-drawer-panel[data-state="closed"] {
     transform: translateX(-100%);
+    transition: transform 180ms var(--ease-out);
   }
-}
 
-.ieds-drawer-panel[data-state="closed"] {
-  transform: translateX(-100%);
-  transition: transform 180ms var(--ease-out);
-}
+  /* Sonner-Style Stacked Interruptible Toast */
+  .ieds-toast {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition:
+      transform 320ms var(--ease-out),
+      opacity 260ms var(--ease-out);
 
-/* Sonner-Style Stacked Interruptible Toast */
-.ieds-toast {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  transition:
-    transform 320ms var(--ease-out),
-    opacity 260ms var(--ease-out);
+    @starting-style {
+      opacity: 0;
+      transform: translateY(100%) scale(0.96);
+    }
+  }
 
-  @starting-style {
+  .ieds-toast[data-closing="true"] {
     opacity: 0;
-    transform: translateY(100%) scale(0.96);
+    transform: translateY(16px) scale(0.96);
+    transition:
+      transform 200ms var(--ease-out),
+      opacity 180ms var(--ease-out);
   }
-}
 
-.ieds-toast[data-closing="true"] {
-  opacity: 0;
-  transform: translateY(16px) scale(0.96);
-  transition:
-    transform 200ms var(--ease-out),
-    opacity 180ms var(--ease-out);
-}
+  /* Gap bridge between stacked toasts so pointer hover never flickers */
+  .ieds-toast::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -12px;
+    height: 12px;
+  }
 
-/* Gap bridge between stacked toasts so pointer hover never flickers */
-.ieds-toast::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -12px;
-  height: 12px;
+  .ieds-live-dot {
+    animation: iedsLivePulse 2.2s ease-in-out infinite;
+  }
+
+  /* Calibrated Dark Instrument Range Slider (BP2 Ballistic Simulator) */
+  .ieds-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 20px;
+    background: transparent;
+    cursor: pointer;
+    touch-action: pan-y;
+  }
+
+  .ieds-range:focus-visible {
+    outline: none;
+  }
+
+  .ieds-range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: rgba(238, 240, 245, 0.15);
+  }
+
+  .ieds-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 14px;
+    width: 14px;
+    margin-top: -5px;
+    border-radius: 9999px;
+    background: #eef0f5;
+    border: 2px solid #0b0d14;
+    box-shadow: 0 0 0 1px rgba(238, 240, 245, 0.35);
+    transition:
+      transform 150ms var(--ease-out),
+      box-shadow 150ms var(--ease-out),
+      background-color 150ms var(--ease-out);
+  }
+
+  .ieds-range:active::-webkit-slider-thumb {
+    transform: scale(1.14);
+  }
+
+  .ieds-range:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45);
+  }
+
+  .ieds-range::-moz-range-track {
+    height: 4px;
+    border-radius: 9999px;
+    background: rgba(238, 240, 245, 0.15);
+  }
+
+  .ieds-range::-moz-range-thumb {
+    height: 14px;
+    width: 14px;
+    border-radius: 9999px;
+    background: #eef0f5;
+    border: 2px solid #0b0d14;
+    box-shadow: 0 0 0 1px rgba(238, 240, 245, 0.35);
+    transition:
+      transform 150ms var(--ease-out),
+      box-shadow 150ms var(--ease-out);
+  }
+
+  .ieds-range:active::-moz-range-thumb {
+    transform: scale(1.14);
+  }
+
+  .ieds-range:focus-visible::-moz-range-thumb {
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45);
+  }
+
+  @media (pointer: coarse) {
+    .ieds-range {
+      height: 36px;
+    }
+
+    .ieds-range::-webkit-slider-thumb {
+      height: 20px;
+      width: 20px;
+      margin-top: -8px;
+    }
+
+    .ieds-range::-moz-range-thumb {
+      height: 20px;
+      width: 20px;
+    }
+  }
 }
 
 /* Single Live-Telemetry Pulse (Only for active running hardware, halted under reduced motion) */
@@ -455,98 +560,6 @@ h6 {
   }
   50% {
     opacity: 0.4;
-  }
-}
-
-.ieds-live-dot {
-  animation: iedsLivePulse 2.2s ease-in-out infinite;
-}
-
-/* Calibrated Dark Instrument Range Slider (BP2 Ballistic Simulator) */
-.ieds-range {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 100%;
-  height: 20px;
-  background: transparent;
-  cursor: pointer;
-  touch-action: pan-y;
-}
-
-.ieds-range:focus-visible {
-  outline: none;
-}
-
-.ieds-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: rgba(238, 240, 245, 0.15);
-}
-
-.ieds-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 14px;
-  width: 14px;
-  margin-top: -5px;
-  border-radius: 9999px;
-  background: #eef0f5;
-  border: 2px solid #0b0d14;
-  box-shadow: 0 0 0 1px rgba(238, 240, 245, 0.35);
-  transition:
-    transform 150ms var(--ease-out),
-    box-shadow 150ms var(--ease-out),
-    background-color 150ms var(--ease-out);
-}
-
-.ieds-range:active::-webkit-slider-thumb {
-  transform: scale(1.14);
-}
-
-.ieds-range:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45);
-}
-
-.ieds-range::-moz-range-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: rgba(238, 240, 245, 0.15);
-}
-
-.ieds-range::-moz-range-thumb {
-  height: 14px;
-  width: 14px;
-  border-radius: 9999px;
-  background: #eef0f5;
-  border: 2px solid #0b0d14;
-  box-shadow: 0 0 0 1px rgba(238, 240, 245, 0.35);
-  transition:
-    transform 150ms var(--ease-out),
-    box-shadow 150ms var(--ease-out);
-}
-
-.ieds-range:active::-moz-range-thumb {
-  transform: scale(1.14);
-}
-
-.ieds-range:focus-visible::-moz-range-thumb {
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45);
-}
-
-@media (pointer: coarse) {
-  .ieds-range {
-    height: 36px;
-  }
-
-  .ieds-range::-webkit-slider-thumb {
-    height: 20px;
-    width: 20px;
-    margin-top: -8px;
-  }
-
-  .ieds-range::-moz-range-thumb {
-    height: 20px;
-    width: 20px;
   }
 }
 

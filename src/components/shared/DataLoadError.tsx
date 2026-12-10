@@ -32,7 +32,7 @@ export function DataLoadError({
           </h2>
           <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-secondary)]">
             {message ||
-              "The local session store could not respond cleanly. Retry to reload this workbench."}
+              "The database service did not respond cleanly. Retry to reload this workbench."}
           </p>
         </div>
       </div>

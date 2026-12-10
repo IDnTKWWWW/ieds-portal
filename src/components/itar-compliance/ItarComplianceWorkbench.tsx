@@ -26,7 +26,7 @@ import {
 } from "@/lib/ieds-service";
 import { exportItarManifestPdf } from "@/lib/pdf-export";
 import { CONTRACT_STAGE_META } from "@/lib/rbac";
-import { formatPlural, formatUsd } from "@/lib/format";
+import { extractErrorMessage, formatPlural, formatUsd } from "@/lib/format";
 import type {
   AuditChainVerificationResult,
   AuditSeverity,
@@ -324,6 +324,13 @@ function ItarComplianceWorkbenchInner() {
       );
       await reloadData();
       return null;
+    } catch (err) {
+      const msg = extractErrorMessage(
+        err,
+        "Unable to verify partner DDTC standing."
+      );
+      toast.error("Verification failed", msg);
+      return msg;
     } finally {
       setBusyId(null);
     }
@@ -333,14 +340,21 @@ function ItarComplianceWorkbenchInner() {
     input: ClearAndDispatchItarInput
   ): Promise<string | null> {
     if (!user) return "Session missing.";
-    const res = await clearAndDispatchItar(user.badge_id, input);
-    if (!res.ok) return res.error;
-    toast.success(
-      `Dispatch ${res.data.dispatch_code} sealed by HSM-SEC-01`,
-      `${res.data.export_license_number} · ${res.data.transport_manifest_id} — contract permanently locked (Audit ${res.audit_id})`
-    );
-    await reloadData();
-    return null;
+    try {
+      const res = await clearAndDispatchItar(user.badge_id, input);
+      if (!res.ok) return res.error;
+      toast.success(
+        `Dispatch ${res.data.dispatch_code} sealed by HSM-SEC-01`,
+        `${res.data.export_license_number} · ${res.data.transport_manifest_id} — contract permanently locked (Audit ${res.audit_id})`
+      );
+      await reloadData();
+      return null;
+    } catch (err) {
+      return extractErrorMessage(
+        err,
+        "Unable to seal ITAR dispatch due to a database error."
+      );
+    }
   }
 
   async function handleDownloadManifestPdf(contractId: string) {
@@ -356,6 +370,14 @@ function ItarComplianceWorkbenchInner() {
       }
       const filename = await exportItarManifestPdf(payload);
       toast.success("ITAR export manifest exported", filename);
+    } catch (err) {
+      toast.error(
+        "Manifest export failed",
+        extractErrorMessage(
+          err,
+          "Unable to generate the BO5 ITAR manifest PDF."
+        )
+      );
     } finally {
       setBusyId(null);
     }
@@ -377,6 +399,14 @@ function ItarComplianceWorkbenchInner() {
           res.reason ?? "SHA-256 verification failed."
         );
       }
+    } catch (err) {
+      toast.error(
+        "Chain verification failed",
+        extractErrorMessage(
+          err,
+          "Unable to verify the cryptographic audit chain."
+        )
+      );
     } finally {
       setAuditBusy(false);
     }
@@ -398,6 +428,11 @@ function ItarComplianceWorkbenchInner() {
         `Out-of-band tamper simulated on ${res.data.tampered_log_id}`,
         'Run "Verify chain integrity" to test SHA-256 detection.'
       );
+    } catch (err) {
+      toast.error(
+        "Tamper test failed",
+        extractErrorMessage(err, "Unable to execute tamper simulation.")
+      );
     } finally {
       setAuditBusy(false);
     }
@@ -417,6 +452,11 @@ function ItarComplianceWorkbenchInner() {
         `HSM verified ${res.data.verified_count} of ${res.data.total_records} records intact.`
       );
       await reloadData();
+    } catch (err) {
+      toast.error(
+        "Chain restore failed",
+        extractErrorMessage(err, "Unable to restore clean audit chain.")
+      );
     } finally {
       setAuditBusy(false);
     }

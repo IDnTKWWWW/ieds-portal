@@ -112,12 +112,16 @@ export function LiveFireTelemetryHud({
   async function handleRun(e: React.FormEvent) {
     e.preventDefault();
     const parsedRounds = Math.min(100, Math.max(10, Number(roundsFired) || 20));
-    await onRunCapture({
-      rounds_fired: parsedRounds,
-      inject_fault: injectFault,
-      notes,
-    });
-    setNotes("");
+    try {
+      await onRunCapture({
+        rounds_fired: parsedRounds,
+        inject_fault: injectFault,
+        notes,
+      });
+      setNotes("");
+    } catch {
+      // Parent handler surfaces user-facing toast on failure
+    }
   }
 
   const activeTest = activeTestView?.test ?? null;
