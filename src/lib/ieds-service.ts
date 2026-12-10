@@ -1,17 +1,19 @@
+"use server";
+
 // ============================================================================
-// Infinitech Enterprise Defense Suite (IEDS) — Exclusive Data Access Service
+// Infinitech Enterprise Defense Suite (IEDS) — PostgreSQL Server Actions Layer
 // ----------------------------------------------------------------------------
-// This module is the ONLY data access layer imported by UI components.
-// Every function is async and returns cloned typed data so the backing store
-// can be swapped from mock-db.ts to Supabase PostgreSQL / Server Actions
-// without modifying any UI code.
+// Exclusive data access layer imported by UI components.
+// Backed 100% by PostgreSQL (local PostgreSQL 19 via DBeaver or Supabase
+// PostgreSQL via DATABASE_URL) using ACID transactions, row-level locking,
+// advisory-locked SHA-256 audit chaining, and database immutability triggers.
 // ============================================================================
 
+import type { PoolClient } from "pg";
 import type {
   As9100PdfPayload,
   AuditChainVerificationResult,
   AuditLogRecord,
-  AuditSeverity,
   AuthResult,
   BallisticSimulationRecord,
   BatchBomAllocationView,
@@ -59,17 +61,35 @@ import type {
   UserRole,
 } from "@/types/ieds";
 import {
+  appendAuditLogTx,
+  dbQuery,
+  getPoolDiagnostics,
+  mapAuditLogRow,
+  mapBatchBomRow,
+  mapBatchRow,
+  mapBlueprintRow,
+  mapContractRow,
+  mapEquipmentRow,
+  mapInventoryRow,
+  mapItarDispatchRow,
+  mapLiveFireRow,
+  mapPartnerRow,
+  mapSimulationRow,
+  mapUserRow,
+  withTransaction,
+} from "@/lib/db";
+import {
   DEMO_CAC_PIN,
-  getMockDb,
-  getTamperBackup,
   INFRASTRUCTURE_HEALTH_SEED,
-  persistMockDb,
-  resetMockDb,
-  setTamperBackup,
-} from "@/lib/mock-db";
+  resetAndSeedPostgresDb,
+} from "@/lib/pg-seed";
 import { computeBallisticSimulation } from "@/lib/physics";
 import { generateLiveFireTelemetry } from "@/lib/live-fire-telemetry";
-import { computeAuditEntryHash, GENESIS_AUDIT_HASH, sha256Hex } from "@/lib/sha256";
+import {
+  computeAuditEntryHash,
+  GENESIS_AUDIT_HASH,
+  sha256Hex,
+} from "@/lib/sha256";
 import type { PortalRoutePath } from "@/lib/rbac";
 
 const STAGE_SEQUENCE: ContractStage[] = [
@@ -81,28 +101,39 @@ const STAGE_SEQUENCE: ContractStage[] = [
   "ITAR_DISPATCHED",
 ];
 
-function cloneData<T>(value: T): T {
-  return structuredClone(value);
-}
-
 function toSafeUser(user: UserRecord): SafeUserProfile {
   const { pin_hash: _pinHash, ...safe } = user;
   void _pinHash;
-  return cloneData(safe);
+  return safe;
 }
 
-function resolveAuthorizedActor(
+function isPgUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: string }).code === "23505"
+  );
+}
+
+async function resolveAuthorizedActorTx(
+  client: PoolClient,
   actorBadgeId: string,
   allowedRoles: UserRole[]
-): { ok: true; actor: UserRecord } | { ok: false; error: string } {
-  const db = getMockDb();
+): Promise<{ ok: true; actor: UserRecord } | { ok: false; error: string }> {
   const normalized = actorBadgeId.trim().toUpperCase();
-  const actor = db.users.find(
-    (u) => u.badge_id.toUpperCase() === normalized && u.is_active
+  const res = await client.query(
+    "SELECT * FROM users WHERE UPPER(badge_id) = $1 AND is_active = TRUE LIMIT 1",
+    [normalized]
   );
-  if (!actor) {
-    return { ok: false, error: `Active CAC session "${normalized}" not found.` };
+  const row = res.rows[0];
+  if (!row) {
+    return {
+      ok: false,
+      error: `Active CAC session "${normalized}" not found.`,
+    };
   }
+  const actor = mapUserRow(row);
   if (actor.role !== "ADMIN" && !allowedRoles.includes(actor.role)) {
     return {
       ok: false,
@@ -135,59 +166,62 @@ function assertStageGateTransition(
   return { ok: true };
 }
 
-function appendAuditRecordInternal(input: {
-  actor: UserRecord;
-  action: string;
-  entity_table: string;
-  entity_id: string;
-  severity: AuditSeverity;
-  details: string;
-  ip_source?: string;
-}): AuditLogRecord {
-  const db = getMockDb();
-  const lastLog = db.audit_logs[db.audit_logs.length - 1];
-  const prev_hash = lastLog ? lastLog.entry_hash : GENESIS_AUDIT_HASH;
-  const id = `aud-${String(db.audit_logs.length + 1).padStart(3, "0")}`;
-  const created_at = new Date().toISOString();
+async function syncEquipmentUtilizationTx(
+  client: PoolClient,
+  assetId: string
+): Promise<void> {
+  const assetRes = await client.query(
+    "SELECT * FROM equipment_assets WHERE id = $1 FOR UPDATE",
+    [assetId]
+  );
+  if (assetRes.rows.length === 0) return;
+  const asset = mapEquipmentRow(assetRes.rows[0]);
 
-  const entry_hash = computeAuditEntryHash({
-    prev_hash,
-    id,
-    actor_badge_id: input.actor.badge_id,
-    action: input.action,
-    entity_table: input.entity_table,
-    entity_id: input.entity_id,
-    details: input.details,
-    created_at,
-  });
+  const activeRes = await client.query<{ cnt: number }>(
+    "SELECT COUNT(*)::int AS cnt FROM production_batches WHERE equipment_asset_id = $1 AND status = 'IN_PROGRESS'",
+    [assetId]
+  );
+  const hasActiveBatch = Number(activeRes.rows[0]?.cnt ?? 0) > 0;
 
-  const record: AuditLogRecord = {
-    id,
-    actor_id: input.actor.id,
-    actor_badge_id: input.actor.badge_id,
-    actor_role: input.actor.role,
-    action: input.action,
-    entity_table: input.entity_table,
-    entity_id: input.entity_id,
-    severity: input.severity,
-    details: input.details,
-    ip_source: input.ip_source ?? "SIPR-10.42.0.18",
-    prev_hash,
-    entry_hash,
-    created_at,
-  };
-
-  db.audit_logs.push(record);
-  persistMockDb();
-  return cloneData(record);
+  if (hasActiveBatch) {
+    await client.query(
+      "UPDATE equipment_assets SET status = 'BUSY', utilization_pct = 85 WHERE id = $1",
+      [assetId]
+    );
+  } else if (asset.status === "BUSY") {
+    const idlePct = asset.asset_type === "CNC_MILL" ? 15 : 22;
+    await client.query(
+      "UPDATE equipment_assets SET status = 'ONLINE', utilization_pct = $2 WHERE id = $1",
+      [assetId, idlePct]
+    );
+  }
 }
 
-function buildContractPipelineRows(): ContractPipelineRow[] {
-  const db = getMockDb();
-  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
-  const userMap = new Map(db.users.map((u) => [u.id, toSafeUser(u)]));
+async function loadContractPipelineRows(): Promise<ContractPipelineRow[]> {
+  const [contractsRes, partnersRes, usersRes, batchesRes, dispatchesRes] =
+    await Promise.all([
+      dbQuery(
+        "SELECT * FROM contracts ORDER BY created_at DESC, contract_number ASC"
+      ),
+      dbQuery("SELECT * FROM partners ORDER BY created_at ASC"),
+      dbQuery("SELECT * FROM users ORDER BY created_at ASC"),
+      dbQuery(
+        "SELECT * FROM production_batches ORDER BY started_at DESC NULLS LAST, batch_code ASC"
+      ),
+      dbQuery("SELECT * FROM itar_dispatches"),
+    ]);
 
-  return db.contracts.map((contract) => {
+  const contracts = contractsRes.rows.map(mapContractRow);
+  const partnerMap = new Map(
+    partnersRes.rows.map(mapPartnerRow).map((p) => [p.id, p])
+  );
+  const userMap = new Map(
+    usersRes.rows.map(mapUserRow).map((u) => [u.id, toSafeUser(u)])
+  );
+  const batches = batchesRes.rows.map(mapBatchRow);
+  const dispatches = dispatchesRes.rows.map(mapItarDispatchRow);
+
+  return contracts.map((contract) => {
     const partner = partnerMap.get(contract.partner_id);
     if (!partner) {
       throw new Error(
@@ -195,17 +229,17 @@ function buildContractPipelineRows(): ContractPipelineRow[] {
       );
     }
     const activeBatch =
-      db.production_batches.find(
+      batches.find(
         (b) => b.contract_id === contract.id && b.status === "IN_PROGRESS"
       ) ??
-      db.production_batches.find((b) => b.contract_id === contract.id) ??
+      batches.find((b) => b.contract_id === contract.id) ??
       null;
     const dispatch =
-      db.itar_dispatches.find((d) => d.contract_id === contract.id) ?? null;
+      dispatches.find((d) => d.contract_id === contract.id) ?? null;
 
     return {
-      contract: cloneData(contract),
-      partner: cloneData(partner),
+      contract,
+      partner,
       director: userMap.get(contract.assigned_director_id) ?? null,
       active_batch_code: activeBatch?.batch_code ?? null,
       itar_clearance_status: dispatch?.clearance_status ?? null,
@@ -213,179 +247,11 @@ function buildContractPipelineRows(): ContractPipelineRow[] {
   });
 }
 
-function syncEquipmentUtilizationForAsset(assetId: string): void {
-  const db = getMockDb();
-  const asset = db.equipment_assets.find((e) => e.id === assetId);
-  if (!asset) return;
-
-  const hasActiveBatch = db.production_batches.some(
-    (b) => b.equipment_asset_id === assetId && b.status === "IN_PROGRESS"
-  );
-
-  if (hasActiveBatch) {
-    asset.status = "BUSY";
-    asset.utilization_pct = 85;
-  } else if (asset.status === "BUSY") {
-    asset.status = "ONLINE";
-    asset.utilization_pct = asset.asset_type === "CNC_MILL" ? 15 : 22;
-  }
-}
-
-// ----------------------------------------------------------------------------
-// Authentication & Session Services
-// ----------------------------------------------------------------------------
-
-export async function getDemoPinHint(): Promise<string> {
-  return DEMO_CAC_PIN;
-}
-
-export async function listUsers(): Promise<SafeUserProfile[]> {
-  const db = getMockDb();
-  return db.users.map(toSafeUser);
-}
-
-export async function getUserByBadgeId(
-  badgeId: string
-): Promise<SafeUserProfile | null> {
-  const db = getMockDb();
-  const normalized = badgeId.trim().toUpperCase();
-  const found = db.users.find((u) => u.badge_id.toUpperCase() === normalized);
-  return found ? toSafeUser(found) : null;
-}
-
-export async function authenticateWithBadge(
-  badgeId: string,
-  pin: string
-): Promise<AuthResult> {
-  const db = getMockDb();
-  const normalizedBadge = badgeId.trim().toUpperCase();
-  const trimmedPin = pin.trim();
-
-  if (!normalizedBadge) {
-    return { success: false, error: "CAC/PIV Badge ID is required." };
-  }
-  if (!trimmedPin) {
-    return { success: false, error: "4-digit CAC PIN is required." };
-  }
-
-  const user = db.users.find(
-    (u) => u.badge_id.toUpperCase() === normalizedBadge && u.is_active
-  );
-  if (!user) {
-    return {
-      success: false,
-      error: `Unrecognized or revoked CAC Badge "${normalizedBadge}".`,
-    };
-  }
-
-  const hashedAttempt = sha256Hex(trimmedPin);
-  if (hashedAttempt !== user.pin_hash) {
-    appendAuditRecordInternal({
-      actor: user,
-      action: "AUTH_PIN_FAILED",
-      entity_table: "users",
-      entity_id: user.id,
-      severity: "WARNING",
-      details: `Failed CAC PIN authentication attempt for ${user.badge_id}.`,
-    });
-    return {
-      success: false,
-      error: "Invalid CAC PIN. Use demo PIN 2026 or the Quick Demo Role Switcher.",
-    };
-  }
-
-  user.last_login_at = new Date().toISOString();
-  appendAuditRecordInternal({
-    actor: user,
-    action: "AUTH_CAC_LOGIN",
-    entity_table: "users",
-    entity_id: user.id,
-    severity: "INFO",
-    details: `CAC/PIV session verified for ${user.full_name} (${user.role}).`,
-  });
-
-  return { success: true, user: toSafeUser(user) };
-}
-
-export async function switchDemoRole(role: UserRole): Promise<AuthResult> {
-  const db = getMockDb();
-  const user = db.users.find((u) => u.role === role && u.is_active);
-  if (!user) {
-    return { success: false, error: `No active demo account for role ${role}.` };
-  }
-
-  user.last_login_at = new Date().toISOString();
-  appendAuditRecordInternal({
-    actor: user,
-    action: "AUTH_ROLE_SWITCH",
-    entity_table: "users",
-    entity_id: user.id,
-    severity: "INFO",
-    details: `Demo session switched to ${user.badge_id} (${user.role}).`,
-  });
-
-  return { success: true, user: toSafeUser(user) };
-}
-
-export async function resetDemoDatabase(): Promise<void> {
-  resetMockDb();
-}
-
-export async function resetDemoEnvironment(): Promise<void> {
-  await resetDemoDatabase();
-}
-
-// ----------------------------------------------------------------------------
-// Core 12-Table Typed Read Services (Future Supabase Query Wrappers)
-// ----------------------------------------------------------------------------
-
-export async function listPartners(): Promise<PartnerRecord[]> {
-  return cloneData(getMockDb().partners);
-}
-
-export async function listContracts(): Promise<ContractRecord[]> {
-  return cloneData(getMockDb().contracts);
-}
-
-export async function listBlueprints(): Promise<BlueprintRecord[]> {
-  return cloneData(getMockDb().blueprints);
-}
-
-export async function listBallisticSimulations(): Promise<BallisticSimulationRecord[]> {
-  return cloneData(getMockDb().ballistic_simulations);
-}
-
-export async function listInventoryItems(): Promise<InventoryItemRecord[]> {
-  return cloneData(getMockDb().inventory_items);
-}
-
-export async function listEquipmentAssets(): Promise<EquipmentAssetRecord[]> {
-  return cloneData(getMockDb().equipment_assets);
-}
-
-export async function listProductionBatches(): Promise<ProductionBatchRecord[]> {
-  return cloneData(getMockDb().production_batches);
-}
-
-export async function listBatchBomUsage(): Promise<BatchBomUsageRecord[]> {
-  return cloneData(getMockDb().batch_bom_usage);
-}
-
-export async function listLiveFireTests(): Promise<LiveFireTestRecord[]> {
-  return cloneData(getMockDb().live_fire_tests);
-}
-
-export async function listItarDispatches(): Promise<ItarDispatchRecord[]> {
-  return cloneData(getMockDb().itar_dispatches);
-}
-
-export async function listAuditLogs(): Promise<AuditLogRecord[]> {
-  return cloneData([...getMockDb().audit_logs].reverse());
-}
-
-export async function getInfrastructureHealth(): Promise<InfrastructureNodeHealth[]> {
-  const db = getMockDb();
-  const cncAssets = db.equipment_assets.filter((e) => e.asset_type === "CNC_MILL");
+function buildInfrastructureNodes(
+  equipment: EquipmentAssetRecord[],
+  dbLatencyMs?: number
+): InfrastructureNodeHealth[] {
+  const cncAssets = equipment.filter((e) => e.asset_type === "CNC_MILL");
   const busyCnc = cncAssets.filter((e) => e.status === "BUSY").length;
   const avgCncUtil =
     cncAssets.length > 0
@@ -395,7 +261,34 @@ export async function getInfrastructureHealth(): Promise<InfrastructureNodeHealt
         )
       : 20;
 
+  let isSupabase = false;
+  let poolModeLabel = "PostgreSQL 19 Hardened / TDE AES-256";
+  try {
+    const diag = getPoolDiagnostics();
+    isSupabase = diag.pool_mode.startsWith("supabase");
+    if (diag.pool_mode === "supabase-transaction-pooler") {
+      poolModeLabel = "Supabase PostgreSQL · Supavisor Tx Pooler (TLS)";
+    } else if (diag.pool_mode === "supabase-session-pooler") {
+      poolModeLabel = "Supabase PostgreSQL · Supavisor Session Pooler (TLS)";
+    } else if (diag.pool_mode === "supabase-direct") {
+      poolModeLabel = "Supabase PostgreSQL · Direct TLS";
+    }
+  } catch {
+    // Fallback to default descriptor
+  }
+
   return INFRASTRUCTURE_HEALTH_SEED.map((node) => {
+    if (node.id === "infra-securedb") {
+      return {
+        ...node,
+        subtitle: poolModeLabel,
+        metric_value: isSupabase ? "Supavisor TLS / RLS 13/13" : node.metric_value,
+        latency_ms:
+          dbLatencyMs !== undefined
+            ? Math.round(dbLatencyMs * 10) / 10
+            : node.latency_ms,
+      };
+    }
     if (node.id === "infra-scada") {
       const scadaLoad = Math.max(18, avgCncUtil);
       return {
@@ -405,1582 +298,14 @@ export async function getInfrastructureHealth(): Promise<InfrastructureNodeHealt
         load_pct: scadaLoad,
       };
     }
-    return cloneData(node);
+    return { ...node };
   });
 }
 
-// ----------------------------------------------------------------------------
-// Composite Dashboard Aggregator
-// ----------------------------------------------------------------------------
-
-export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
-  const db = getMockDb();
-  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
-  const contractRows = buildContractPipelineRows();
-
-  const totalPipelineValue = db.contracts.reduce(
-    (sum, c) => sum + c.contract_value_usd,
-    0
-  );
-
-  const activeBatches = db.production_batches.filter(
-    (b) => b.status === "IN_PROGRESS" || b.status === "QUEUED"
-  );
-  const cncAssets = db.equipment_assets.filter(
-    (e) => e.asset_type === "CNC_MILL"
-  );
-  const busyCncCount = cncAssets.filter((e) => e.status === "BUSY").length;
-
-  const totalTests = db.live_fire_tests.length;
-  const passedTests = db.live_fire_tests.filter((t) => t.as9100_pass).length;
-  const passRatePct =
-    totalTests > 0 ? Math.round((passedTests / totalTests) * 1000) / 10 : 0;
-
-  const pendingItar = db.itar_dispatches.filter(
-    (d) =>
-      d.clearance_status === "PENDING_REVIEW" ||
-      d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
-  );
-  const itarHolds = db.itar_dispatches.filter(
-    (d) => d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
-  ).length;
-
-  const metrics: DashboardMetrics = {
-    total_pipeline_value_usd: totalPipelineValue,
-    total_contracts_count: db.contracts.length,
-    active_cnc_batches_count: activeBatches.length,
-    total_cnc_units_busy: busyCncCount,
-    total_cnc_units_count: cncAssets.length,
-    as9100_pass_rate_pct: passRatePct,
-    as9100_passed_count: passedTests,
-    as9100_total_tests: totalTests,
-    pending_itar_clearances_count: pendingItar.length,
-    itar_holds_count: itarHolds,
-  };
-
-  const infrastructure = await getInfrastructureHealth();
-  const audit_chain_status = computeAuditChainVerificationInternal();
-
-  const alerts: OperationalAlert[] = [];
-
-  if (!audit_chain_status.intact) {
-    alerts.push({
-      id: "alert-hsm-chain-breach",
-      severity: "CRITICAL",
-      code: "HSM-CHAIN-BREACH",
-      title: "Cryptographic audit chain compromised",
-      description: `Tampering detected at ${audit_chain_status.first_broken_log_id ?? "ledger entry"} (${audit_chain_status.verified_count} of ${audit_chain_status.total_records} records verified before mismatch).`,
-      target_route: "/itar-compliance?tab=audit",
-      action_label: "Inspect audit chain",
-    });
-  }
-
-  for (const item of db.inventory_items) {
-    if (item.quantity_on_hand <= item.reorder_level) {
-      alerts.push({
-        id: `alert-inv-${item.id}`,
-        severity: "WARNING",
-        code: "ERP-STOCK-LOW",
-        title: `${item.item_name} at or below reorder threshold`,
-        description: `${item.quantity_on_hand} ${item.unit_of_measure} on hand vs ${item.reorder_level} ${item.unit_of_measure} minimum (${item.storage_vault}).`,
-        target_route: "/manufacturing?tab=inventory",
-        action_label: "Inspect BOM stock",
-      });
-    }
-  }
-
-  for (const dispatch of db.itar_dispatches) {
-    if (dispatch.clearance_status === "HOLD_UNVERIFIED_PARTNER") {
-      const partner = partnerMap.get(dispatch.partner_id);
-      alerts.push({
-        id: `alert-itar-${dispatch.id}`,
-        severity: "CRITICAL",
-        code: "ITAR-HOLD-DDTC",
-        title: `ITAR hold — ${partner?.organization_name ?? "Partner"} unverified`,
-        description: `Dispatch ${dispatch.dispatch_code} is blocked until DDTC registration is verified by an ITAR Compliance Officer.`,
-        target_route: `/itar-compliance?contract=${encodeURIComponent(dispatch.contract_id)}`,
-        action_label: "Review ITAR gate",
-      });
-    }
-  }
-
-  return {
-    metrics,
-    contracts: contractRows,
-    infrastructure,
-    equipment: cloneData(db.equipment_assets),
-    alerts,
-    recent_audits: cloneData([...db.audit_logs].reverse().slice(0, 5)),
-    audit_chain_status,
-  };
-}
-
-// ----------------------------------------------------------------------------
-// BP1 — Defense Contracts & Partners Services (/contracts)
-// ----------------------------------------------------------------------------
-
-export async function getContractsModuleData(): Promise<ContractsModuleData> {
-  const db = getMockDb();
-  const contracts = buildContractPipelineRows();
-
-  const partners: PartnerDirectoryRow[] = db.partners.map((partner) => {
-    const partnerContracts = db.contracts.filter(
-      (c) => c.partner_id === partner.id
-    );
-    return {
-      partner: cloneData(partner),
-      contract_count: partnerContracts.length,
-      total_value_usd: partnerContracts.reduce(
-        (sum, c) => sum + c.contract_value_usd,
-        0
-      ),
-    };
-  });
-
-  return { contracts, partners };
-}
-
-export async function registerPartner(
-  actorBadgeId: string,
-  input: RegisterPartnerInput
-): Promise<ServiceResult<PartnerRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["CONTRACTING_DIRECTOR"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const orgName = input.organization_name.trim();
-  const cage = input.cage_code.trim().toUpperCase();
-  const officer = input.contact_officer.trim();
-  const email = input.contact_email.trim();
-  const country = input.country_code.trim().toUpperCase() || "US";
-
-  if (!orgName || cage.length < 4 || !officer || !email) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error:
-        "Organization name, CAGE code (4–5 chars), contact officer, and email are required.",
-    };
-  }
-
-  const db = getMockDb();
-  if (db.partners.some((p) => p.cage_code.toUpperCase() === cage)) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: `Partner with CAGE code "${cage}" already exists in the registry.`,
-    };
-  }
-
-  const record: PartnerRecord = {
-    id: `prt-${String(db.partners.length + 1).padStart(3, "0")}`,
-    organization_name: orgName,
-    cage_code: cage,
-    partner_type: input.partner_type,
-    itar_verified: false,
-    ddtc_registration_code: input.ddtc_registration_code?.trim() || null,
-    contact_officer: officer,
-    contact_email: email,
-    country_code: country,
-    created_at: new Date().toISOString(),
-  };
-
-  db.partners.push(record);
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "PARTNER_REGISTERED",
-    entity_table: "partners",
-    entity_id: record.id,
-    severity: "INFO",
-    details: `Registered defense partner ${record.organization_name} (CAGE ${record.cage_code}, ITAR verification pending).`,
-    ip_source: "SIPR-10.42.1.11",
-  });
-
-  return { ok: true, data: cloneData(record), audit_id: audit.id };
-}
-
-export async function togglePartnerItarVerification(
-  actorBadgeId: string,
-  partnerId: string,
-  verify: boolean,
-  ddtcCode?: string
-): Promise<ServiceResult<PartnerRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["ITAR_OFFICER"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const partner = db.partners.find((p) => p.id === partnerId);
-  if (!partner) {
-    return { ok: false, code: "NOT_FOUND", error: "Partner record not found." };
-  }
-
-  partner.itar_verified = verify;
-  if (verify) {
-    partner.ddtc_registration_code =
-      ddtcCode?.trim() ||
-      partner.ddtc_registration_code ||
-      `DDTC-2026-${partner.cage_code}`;
-    for (const dispatch of db.itar_dispatches) {
-      if (
-        dispatch.partner_id === partner.id &&
-        dispatch.clearance_status === "HOLD_UNVERIFIED_PARTNER"
-      ) {
-        dispatch.clearance_status = "PENDING_REVIEW";
-      }
-    }
-  } else {
-    for (const dispatch of db.itar_dispatches) {
-      if (
-        dispatch.partner_id === partner.id &&
-        dispatch.clearance_status === "PENDING_REVIEW"
-      ) {
-        dispatch.clearance_status = "HOLD_UNVERIFIED_PARTNER";
-      }
-    }
-  }
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: verify ? "PARTNER_ITAR_VERIFIED" : "PARTNER_ITAR_REVOKED",
-    entity_table: "partners",
-    entity_id: partner.id,
-    severity: verify ? "INFO" : "CRITICAL",
-    details: verify
-      ? `Verified DDTC/ITAR standing for ${partner.organization_name} (${partner.ddtc_registration_code}).`
-      : `Revoked ITAR verification for ${partner.organization_name}; pending dispatches placed on HOLD.`,
-    ip_source: "VAULT-10.42.9.2",
-  });
-
-  return { ok: true, data: cloneData(partner), audit_id: audit.id };
-}
-
-export async function submitNewBid(
-  actorBadgeId: string,
-  input: SubmitBidInput
-): Promise<ServiceResult<ContractRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["CONTRACTING_DIRECTOR"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contractNumber = input.contract_number.trim().toUpperCase();
-  const title = input.title.trim();
-  const partner = db.partners.find((p) => p.id === input.partner_id);
-
-  if (!contractNumber || !title) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Contract number and program title are required.",
-    };
-  }
-  if (!partner) {
-    return {
-      ok: false,
-      code: "NOT_FOUND",
-      error: "Selected defense partner was not found.",
-    };
-  }
-  if (input.contract_value_usd <= 0 || input.quantity_units <= 0) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Contract value and unit quantity must be greater than zero.",
-    };
-  }
-  if (
-    db.contracts.some(
-      (c) => c.contract_number.toUpperCase() === contractNumber
-    )
-  ) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: `Contract number "${contractNumber}" already exists.`,
-    };
-  }
-
-  const now = new Date().toISOString();
-  const record: ContractRecord = {
-    id: `ctr-${String(db.contracts.length + 1).padStart(3, "0")}`,
-    contract_number: contractNumber,
-    title,
-    partner_id: partner.id,
-    assigned_director_id: auth.actor.id,
-    stage: "BID_SUBMITTED",
-    contract_value_usd: Math.round(input.contract_value_usd),
-    quantity_units: Math.round(input.quantity_units),
-    classification: input.classification,
-    itar_controlled: input.itar_controlled,
-    target_delivery_date: input.target_delivery_date || "2027-06-30",
-    awarded_at: null,
-    created_at: now,
-    updated_at: now,
-  };
-
-  db.contracts.unshift(record);
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CONTRACT_BID_SUBMITTED",
-    entity_table: "contracts",
-    entity_id: record.id,
-    severity: partner.itar_verified ? "INFO" : "WARNING",
-    details: `Submitted bid ${record.contract_number} for ${partner.organization_name} ($${record.contract_value_usd.toLocaleString()})${partner.itar_verified ? "" : " [Partner ITAR Unverified]"}.`,
-    ip_source: "SIPR-10.42.1.11",
-  });
-
-  return { ok: true, data: cloneData(record), audit_id: audit.id };
-}
-
-export async function awardContract(
-  actorBadgeId: string,
-  contractId: string
-): Promise<ServiceResult<ContractRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["CONTRACTING_DIRECTOR"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === contractId);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
-  }
-
-  const gate = assertStageGateTransition(
-    contract,
-    "BID_SUBMITTED",
-    "CONTRACT_AWARDED"
-  );
-  if (!gate.ok) {
-    return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
-  }
-
-  const partner = db.partners.find((p) => p.id === contract.partner_id);
-  const now = new Date().toISOString();
-  contract.stage = "CONTRACT_AWARDED";
-  contract.awarded_at = now;
-  contract.updated_at = now;
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CONTRACT_AWARDED",
-    entity_table: "contracts",
-    entity_id: contract.id,
-    severity: partner?.itar_verified ? "INFO" : "WARNING",
-    details: `Awarded ${contract.contract_number} (${partner?.organization_name ?? "Partner"}) — unlocked BP2 Weapons R&D.${partner?.itar_verified === false ? " ITAR dispatch remains blocked pending DDTC verification." : ""}`,
-    ip_source: "SIPR-10.42.1.11",
-  });
-
-  return { ok: true, data: cloneData(contract), audit_id: audit.id };
-}
-
-// ----------------------------------------------------------------------------
-// BP2 — Weapons R&D, Blueprint Vault & Ballistic Simulator (/engineering)
-// ----------------------------------------------------------------------------
-
-export async function getEngineeringModuleData(): Promise<EngineeringModuleData> {
-  const db = getMockDb();
-  const allRows = buildContractPipelineRows();
-  const eligible = allRows.filter(
-    (row) => row.contract.stage !== "BID_SUBMITTED"
-  );
-  const cadAssets = db.equipment_assets.filter(
-    (e) => e.asset_type === "AIRGAPPED_CAD" || e.asset_type === "COMPUTE_BLADE"
-  );
-
-  return {
-    eligible_contracts: eligible,
-    blueprints: cloneData(db.blueprints),
-    simulations: cloneData([...db.ballistic_simulations].reverse()),
-    cad_assets: cloneData(cadAssets),
-  };
-}
-
-export async function registerBlueprint(
-  actorBadgeId: string,
-  input: RegisterBlueprintInput
-): Promise<ServiceResult<BlueprintRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["LEAD_ENGINEER"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === input.contract_id);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Target contract not found." };
-  }
-  if (contract.stage === "BID_SUBMITTED") {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Contract ${contract.contract_number} must be CONTRACT_AWARDED before engineering blueprints can be registered.`,
-    };
-  }
-  if (contract.stage === "ITAR_DISPATCHED") {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Contract ${contract.contract_number} is sealed at ITAR_DISPATCHED and cannot accept new blueprints.`,
-    };
-  }
-
-  const code = input.blueprint_code.trim().toUpperCase();
-  const title = input.title.trim();
-  const revision = input.revision.trim().toUpperCase() || "REV-1.0";
-  const materialSpec = input.material_spec.trim();
-
-  if (!code || !title || !materialSpec) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Blueprint code, title, and material specification are required.",
-    };
-  }
-  if (input.caliber_mm <= 0 || input.mass_grams <= 0) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Caliber (mm) and mass (grams) must be positive values.",
-    };
-  }
-
-  const now = new Date().toISOString();
-  const checksumSource =
-    input.file_hash_payload && input.file_hash_payload.length > 0
-      ? `${code}|${revision}|${input.file_hash_payload}`
-      : `${code}|${revision}|${title}|${input.caliber_mm}|${input.mass_grams}|${now}`;
-
-  const record: BlueprintRecord = {
-    id: `blp-${String(db.blueprints.length + 1).padStart(3, "0")}`,
-    contract_id: contract.id,
-    blueprint_code: code,
-    title,
-    revision,
-    cad_format: input.cad_format,
-    caliber_mm: input.caliber_mm,
-    mass_grams: input.mass_grams,
-    material_spec: materialSpec,
-    authored_by: auth.actor.id,
-    verification_status: "DRAFT",
-    sha256_checksum: sha256Hex(checksumSource),
-    file_url: input.file_url,
-    created_at: now,
-  };
-
-  db.blueprints.push(record);
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "BLUEPRINT_REGISTERED",
-    entity_table: "blueprints",
-    entity_id: record.id,
-    severity: "INFO",
-    details: `Registered classified blueprint ${record.blueprint_code} (${record.revision}) for ${contract.contract_number} [SHA256:${record.sha256_checksum.slice(0, 12)}].`,
-    ip_source: "SIPR-10.42.2.24",
-  });
-
-  return { ok: true, data: cloneData(record), audit_id: audit.id };
-}
-
-export async function saveBallisticSimulation(
-  actorBadgeId: string,
-  input: SaveSimulationInput
-): Promise<ServiceResult<BallisticSimulationRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["LEAD_ENGINEER"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const blueprint = db.blueprints.find((b) => b.id === input.blueprint_id);
-  if (!blueprint) {
-    return { ok: false, code: "NOT_FOUND", error: "Selected blueprint not found." };
-  }
-
-  const contract = db.contracts.find((c) => c.id === blueprint.contract_id);
-  if (contract?.stage === "ITAR_DISPATCHED") {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Contract ${contract.contract_number} is sealed at ITAR_DISPATCHED.`,
-    };
-  }
-
-  const cadAsset =
-    db.equipment_assets.find((e) => e.id === input.equipment_asset_id) ??
-    db.equipment_assets.find((e) => e.asset_type === "AIRGAPPED_CAD") ??
-    db.equipment_assets[0];
-
-  const sim = computeBallisticSimulation({
-    muzzle_velocity_mps: input.muzzle_velocity_mps,
-    projectile_mass_g: input.projectile_mass_g,
-    launch_angle_deg: input.launch_angle_deg,
-    drag_coefficient: input.drag_coefficient,
-  });
-
-  const now = new Date().toISOString();
-  const record: BallisticSimulationRecord = {
-    id: `sim-${String(db.ballistic_simulations.length + 1).padStart(3, "0")}`,
-    blueprint_id: blueprint.id,
-    equipment_asset_id: cadAsset.id,
-    run_by: auth.actor.id,
-    muzzle_velocity_mps: input.muzzle_velocity_mps,
-    projectile_mass_g: input.projectile_mass_g,
-    launch_angle_deg: input.launch_angle_deg,
-    chamber_pressure_mpa: sim.chamber_pressure_mpa,
-    effective_range_m: sim.effective_range_m,
-    apex_height_m: sim.apex_height_m,
-    muzzle_energy_j: sim.muzzle_energy_j,
-    drag_coefficient: input.drag_coefficient,
-    structural_stress_factor: sim.structural_stress_factor,
-    passed_threshold: sim.passed_threshold,
-    telemetry_points_json: sim.points,
-    simulated_at: now,
-  };
-
-  db.ballistic_simulations.push(record);
-  if (blueprint.verification_status === "DRAFT") {
-    blueprint.verification_status = sim.passed_threshold
-      ? "VERIFIED"
-      : "SIMULATING";
-  } else if (sim.passed_threshold) {
-    blueprint.verification_status = "VERIFIED";
-  }
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: sim.passed_threshold
-      ? "BALLISTIC_SIM_PASSED"
-      : "BALLISTIC_SIM_FAILED",
-    entity_table: "ballistic_simulations",
-    entity_id: record.id,
-    severity: sim.passed_threshold ? "INFO" : "WARNING",
-    details: `Saved simulation ${record.id} for ${blueprint.blueprint_code}: ${record.effective_range_m}m range, ${record.chamber_pressure_mpa} MPa, stress ${record.structural_stress_factor.toFixed(2)} (${sim.passed_threshold ? "PASS" : "FAIL"}).`,
-    ip_source: "SIPR-10.42.2.24",
-  });
-
-  return { ok: true, data: cloneData(record), audit_id: audit.id };
-}
-
-export async function verifyDesignAndUnlockFabrication(
-  actorBadgeId: string,
-  contractId: string
-): Promise<ServiceResult<ContractRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["LEAD_ENGINEER"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === contractId);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
-  }
-
-  const gate = assertStageGateTransition(
-    contract,
-    "CONTRACT_AWARDED",
-    "DESIGN_VERIFIED"
-  );
-  if (!gate.ok) {
-    return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
-  }
-
-  const contractBlueprints = db.blueprints.filter(
-    (b) => b.contract_id === contract.id
-  );
-  if (contractBlueprints.length === 0) {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error:
-        "Design verification blocked: at least one classified blueprint must be registered first.",
-    };
-  }
-
-  const blueprintIds = new Set(contractBlueprints.map((b) => b.id));
-  const passingSims = db.ballistic_simulations.filter(
-    (s) => blueprintIds.has(s.blueprint_id) && s.passed_threshold
-  );
-  if (passingSims.length === 0) {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error:
-        "Design verification blocked: at least one saved ballistic simulation with PASS threshold (stress <= 1.00) is required.",
-    };
-  }
-
-  const passingBlueprintIds = new Set(passingSims.map((s) => s.blueprint_id));
-  for (const bp of contractBlueprints) {
-    if (passingBlueprintIds.has(bp.id)) {
-      bp.verification_status = "VERIFIED";
-    }
-  }
-
-  contract.stage = "DESIGN_VERIFIED";
-  contract.updated_at = new Date().toISOString();
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CONTRACT_DESIGN_VERIFIED",
-    entity_table: "contracts",
-    entity_id: contract.id,
-    severity: "INFO",
-    details: `Signed off BP2 Design Verification for ${contract.contract_number} (${contractBlueprints.length} blueprint(s), ${passingSims.length} passing sim(s)) — unlocked BP3 Manufacturing.`,
-    ip_source: "SIPR-10.42.2.24",
-  });
-
-  return { ok: true, data: cloneData(contract), audit_id: audit.id };
-}
-
-// ----------------------------------------------------------------------------
-// BP3 — Defense ERP, Production Batches, BOM & Equipment (/manufacturing)
-// ----------------------------------------------------------------------------
-
-export async function getManufacturingModuleData(): Promise<ManufacturingModuleData> {
-  const db = getMockDb();
-  const contractMap = new Map(db.contracts.map((c) => [c.id, c]));
-  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
-  const blueprintMap = new Map(db.blueprints.map((b) => [b.id, b]));
-  const equipmentMap = new Map(db.equipment_assets.map((e) => [e.id, e]));
-  const userMap = new Map(db.users.map((u) => [u.id, u]));
-  const inventoryMap = new Map(db.inventory_items.map((i) => [i.id, i]));
-
-  const batches: ProductionBatchView[] = [...db.production_batches]
-    .reverse()
-    .map((batch) => {
-      const contract = contractMap.get(batch.contract_id);
-      const blueprint = blueprintMap.get(batch.blueprint_id);
-      const equipment = equipmentMap.get(batch.equipment_asset_id);
-      const operator = userMap.get(batch.operator_id);
-      const bomAllocations: BatchBomAllocationView[] = db.batch_bom_usage
-        .filter((u) => u.batch_id === batch.id)
-        .map((usage) => {
-          const item = inventoryMap.get(usage.inventory_item_id);
-          return {
-            usage: cloneData(usage),
-            item_name: item?.item_name ?? "Unknown Material",
-            sku: item?.sku ?? "N/A",
-            unit_of_measure: item?.unit_of_measure ?? "units",
-          };
-        });
-
-      return {
-        batch: cloneData(batch),
-        contract_number: contract?.contract_number ?? batch.contract_id,
-        contract_title: contract?.title ?? "Defense Contract",
-        contract_stage: contract?.stage ?? "DESIGN_VERIFIED",
-        blueprint_code: blueprint?.blueprint_code ?? batch.blueprint_id,
-        equipment_code: equipment?.asset_code ?? batch.equipment_asset_id,
-        equipment_name: equipment?.asset_name ?? "Plant Asset",
-        operator_name: operator?.full_name ?? "MFG Operator",
-        bom_allocations: bomAllocations,
-      };
-    });
-
-  const design_verified_contracts: ManufacturingContractSummary[] = db.contracts
-    .filter((c) => c.stage === "DESIGN_VERIFIED")
-    .map((contract) => {
-      const partner = partnerMap.get(contract.partner_id);
-      if (!partner) {
-        throw new Error(`Missing partner ${contract.partner_id}`);
-      }
-      const contractBatches = db.production_batches.filter(
-        (b) => b.contract_id === contract.id
-      );
-      const completedCount = contractBatches.filter(
-        (b) => b.status === "COMPLETED"
-      ).length;
-      const inProgressCount = contractBatches.filter(
-        (b) => b.status === "IN_PROGRESS"
-      ).length;
-      const queuedCount = contractBatches.filter(
-        (b) => b.status === "QUEUED"
-      ).length;
-
-      const blueprints = db.blueprints.filter(
-        (b) => b.contract_id === contract.id
-      );
-
-      return {
-        contract: cloneData(contract),
-        partner: cloneData(partner),
-        verified_blueprints: cloneData(blueprints),
-        completed_batches_count: completedCount,
-        in_progress_batches_count: inProgressCount,
-        queued_batches_count: queuedCount,
-        can_mark_fabricated: completedCount >= 1 && inProgressCount === 0,
-      };
-    });
-
-  return {
-    batches,
-    design_verified_contracts,
-    inventory: cloneData(db.inventory_items),
-    equipment: cloneData(db.equipment_assets),
-  };
-}
-
-export async function launchProductionBatch(
-  actorBadgeId: string,
-  input: LaunchBatchInput
-): Promise<ServiceResult<ProductionBatchRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === input.contract_id);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Selected contract not found." };
-  }
-  if (contract.stage !== "DESIGN_VERIFIED") {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Production batches can only be launched for DESIGN_VERIFIED contracts (${contract.contract_number} is at ${contract.stage}).`,
-    };
-  }
-
-  const blueprint = db.blueprints.find(
-    (b) => b.id === input.blueprint_id && b.contract_id === contract.id
-  );
-  if (!blueprint) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Selected blueprint does not belong to the chosen contract.",
-    };
-  }
-
-  const asset = db.equipment_assets.find(
-    (e) => e.id === input.equipment_asset_id
-  );
-  if (!asset) {
-    return {
-      ok: false,
-      code: "NOT_FOUND",
-      error: "Selected manufacturing equipment asset not found.",
-    };
-  }
-  if (asset.status !== "ONLINE") {
-    return {
-      ok: false,
-      code: "EQUIPMENT_UNAVAILABLE",
-      error: `Equipment ${asset.asset_code} is currently ${asset.status}. Select an ONLINE asset.`,
-    };
-  }
-
-  if (!Number.isFinite(input.target_quantity) || input.target_quantity <= 0) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Target batch quantity must be greater than zero.",
-    };
-  }
-
-  const validAllocations = input.bom_allocations.filter(
-    (a) => a.inventory_item_id && a.quantity_allocated > 0
-  );
-  if (validAllocations.length === 0) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Allocate at least one Ordnance BOM material item before launching a batch.",
-    };
-  }
-
-  // Aggregate requested totals per SKU so duplicate selections cannot bypass CHECK >= 0
-  const requestedByItem = new Map<string, number>();
-  for (const alloc of validAllocations) {
-    requestedByItem.set(
-      alloc.inventory_item_id,
-      (requestedByItem.get(alloc.inventory_item_id) ?? 0) +
-        alloc.quantity_allocated
-    );
-  }
-
-  // ATOMIC PRE-VALIDATION (Zero partial mutations if any SKU violates quantity_on_hand >= 0)
-  for (const [itemId, requestedQty] of requestedByItem.entries()) {
-    const inv = db.inventory_items.find((i) => i.id === itemId);
-    if (!inv) {
-      return {
-        ok: false,
-        code: "NOT_FOUND",
-        error: `Inventory item "${itemId}" not found.`,
-      };
-    }
-    if (requestedQty > inv.quantity_on_hand) {
-      return {
-        ok: false,
-        code: "INSUFFICIENT_STOCK",
-        error: `Insufficient BOM stock for ${inv.item_name} (${inv.sku}): requested ${requestedQty} ${inv.unit_of_measure}, only ${inv.quantity_on_hand} ${inv.unit_of_measure} on hand. Transaction aborted (CHECK quantity_on_hand >= 0).`,
-      };
-    }
-  }
-
-  // Commit atomic stock deductions + batch + BOM usage + equipment BUSY state
-  const now = new Date().toISOString();
-  const batchNum = String(db.production_batches.length + 1).padStart(3, "0");
-  const contractSuffix = contract.contract_number.slice(-4);
-  const batchRecord: ProductionBatchRecord = {
-    id: `bat-${batchNum}`,
-    batch_code: `LOT-2026-${contractSuffix}-${batchNum}`,
-    contract_id: contract.id,
-    blueprint_id: blueprint.id,
-    equipment_asset_id: asset.id,
-    operator_id: auth.actor.id,
-    target_quantity: Math.round(input.target_quantity),
-    completed_quantity: 0,
-    defect_count: 0,
-    status: "IN_PROGRESS",
-    scada_spindle_rpm: 13650,
-    scada_temp_c: 51.4,
-    started_at: now,
-    completed_at: null,
-  };
-
-  db.production_batches.push(batchRecord);
-
-  const newlyLowItems: InventoryItemRecord[] = [];
-  for (const [itemId, requestedQty] of requestedByItem.entries()) {
-    const inv = db.inventory_items.find((i) => i.id === itemId)!;
-    const wasAbove = inv.quantity_on_hand > inv.reorder_level;
-    inv.quantity_on_hand = Math.round((inv.quantity_on_hand - requestedQty) * 100) / 100;
-    inv.updated_at = now;
-    if (wasAbove && inv.quantity_on_hand <= inv.reorder_level) {
-      newlyLowItems.push(inv);
-    }
-
-    const usageRecord: BatchBomUsageRecord = {
-      id: `bom-${String(db.batch_bom_usage.length + 1).padStart(3, "0")}`,
-      batch_id: batchRecord.id,
-      inventory_item_id: inv.id,
-      quantity_allocated: requestedQty,
-      quantity_consumed: 0,
-      deducted_at: now,
-    };
-    db.batch_bom_usage.push(usageRecord);
-  }
-
-  asset.status = "BUSY";
-  asset.utilization_pct = 85;
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CNC_BATCH_LAUNCHED",
-    entity_table: "production_batches",
-    entity_id: batchRecord.id,
-    severity: "INFO",
-    details: `Launched ${batchRecord.batch_code} (${batchRecord.target_quantity} units for ${contract.contract_number}) on ${asset.asset_code} with ${requestedByItem.size} BOM deduction(s).`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  for (const low of newlyLowItems) {
-    appendAuditRecordInternal({
-      actor: auth.actor,
-      action: "INVENTORY_LOW_STOCK_ALERT",
-      entity_table: "inventory_items",
-      entity_id: low.id,
-      severity: "WARNING",
-      details: `${low.item_name} dropped to ${low.quantity_on_hand} ${low.unit_of_measure} (reorder threshold: ${low.reorder_level} ${low.unit_of_measure}).`,
-      ip_source: "SCADA-172.16.4.8",
-    });
-  }
-
-  return { ok: true, data: cloneData(batchRecord), audit_id: audit.id };
-}
-
-export async function advanceBatchMachining(
-  actorBadgeId: string,
-  batchId: string
-): Promise<ServiceResult<ProductionBatchRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const batch = db.production_batches.find((b) => b.id === batchId);
-  if (!batch) {
-    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
-  }
-  if (batch.status !== "IN_PROGRESS") {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: `Only IN_PROGRESS batches can advance machining (current status: ${batch.status}).`,
-    };
-  }
-
-  const increment = Math.max(1, Math.ceil(batch.target_quantity * 0.25));
-  batch.completed_quantity = Math.min(
-    batch.target_quantity,
-    batch.completed_quantity + increment
-  );
-  batch.scada_spindle_rpm = 13800 + (batch.completed_quantity % 600);
-  batch.scada_temp_c =
-    Math.round((50.5 + (batch.completed_quantity / batch.target_quantity) * 7.2) * 10) /
-    10;
-
-  const progressRatio = batch.completed_quantity / batch.target_quantity;
-  for (const usage of db.batch_bom_usage) {
-    if (usage.batch_id === batch.id) {
-      usage.quantity_consumed = Math.round(usage.quantity_allocated * progressRatio);
-    }
-  }
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CNC_BATCH_PROGRESS",
-    entity_table: "production_batches",
-    entity_id: batch.id,
-    severity: "INFO",
-    details: `Advanced ${batch.batch_code} machining to ${batch.completed_quantity}/${batch.target_quantity} units (${Math.round(progressRatio * 100)}%).`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(batch), audit_id: audit.id };
-}
-
-export async function logBatchDefect(
-  actorBadgeId: string,
-  batchId: string
-): Promise<ServiceResult<ProductionBatchRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const batch = db.production_batches.find((b) => b.id === batchId);
-  if (!batch) {
-    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
-  }
-  if (batch.status === "COMPLETED") {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Cannot log machining defects on an already completed batch.",
-    };
-  }
-
-  batch.defect_count += 1;
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CNC_BATCH_DEFECT_LOGGED",
-    entity_table: "production_batches",
-    entity_id: batch.id,
-    severity: "WARNING",
-    details: `Logged dimensional tolerance defect #${batch.defect_count} on ${batch.batch_code}.`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(batch), audit_id: audit.id };
-}
-
-export async function setBatchStatus(
-  actorBadgeId: string,
-  batchId: string,
-  nextStatus: Extract<ProductionBatchStatus, "IN_PROGRESS" | "HALTED">
-): Promise<ServiceResult<ProductionBatchRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const batch = db.production_batches.find((b) => b.id === batchId);
-  if (!batch) {
-    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
-  }
-  if (batch.status === "COMPLETED") {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Completed batches cannot be reopened.",
-    };
-  }
-
-  const asset = db.equipment_assets.find(
-    (e) => e.id === batch.equipment_asset_id
-  );
-  if (nextStatus === "IN_PROGRESS") {
-    if (asset && asset.status !== "ONLINE" && batch.status !== "IN_PROGRESS") {
-      return {
-        ok: false,
-        code: "EQUIPMENT_UNAVAILABLE",
-        error: `Assigned asset ${asset.asset_code} is currently ${asset.status}. Free it or clear maintenance before starting ${batch.batch_code}.`,
-      };
-    }
-    batch.status = "IN_PROGRESS";
-    batch.started_at = batch.started_at ?? new Date().toISOString();
-    batch.scada_spindle_rpm = batch.scada_spindle_rpm ?? 13400;
-    batch.scada_temp_c = batch.scada_temp_c ?? 50.8;
-  } else {
-    batch.status = "HALTED";
-    batch.scada_spindle_rpm = 0;
-    batch.scada_temp_c = 28.4;
-  }
-
-  syncEquipmentUtilizationForAsset(batch.equipment_asset_id);
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: nextStatus === "HALTED" ? "CNC_BATCH_HALTED" : "CNC_BATCH_RESUMED",
-    entity_table: "production_batches",
-    entity_id: batch.id,
-    severity: nextStatus === "HALTED" ? "WARNING" : "INFO",
-    details: `${nextStatus === "HALTED" ? "Halted" : "Started/Resumed"} batch ${batch.batch_code} on ${asset?.asset_code ?? batch.equipment_asset_id}.`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(batch), audit_id: audit.id };
-}
-
-export async function completeProductionBatch(
-  actorBadgeId: string,
-  batchId: string
-): Promise<ServiceResult<ProductionBatchRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const batch = db.production_batches.find((b) => b.id === batchId);
-  if (!batch) {
-    return { ok: false, code: "NOT_FOUND", error: "Production batch not found." };
-  }
-  if (batch.status === "COMPLETED") {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: `Batch ${batch.batch_code} is already marked COMPLETED.`,
-    };
-  }
-
-  const now = new Date().toISOString();
-  batch.status = "COMPLETED";
-  batch.completed_quantity = batch.target_quantity;
-  batch.scada_spindle_rpm = null;
-  batch.scada_temp_c = null;
-  batch.started_at = batch.started_at ?? now;
-  batch.completed_at = now;
-
-  for (const usage of db.batch_bom_usage) {
-    if (usage.batch_id === batch.id) {
-      usage.quantity_consumed = usage.quantity_allocated;
-    }
-  }
-
-  syncEquipmentUtilizationForAsset(batch.equipment_asset_id);
-
-  const asset = db.equipment_assets.find(
-    (e) => e.id === batch.equipment_asset_id
-  );
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CNC_BATCH_COMPLETED",
-    entity_table: "production_batches",
-    entity_id: batch.id,
-    severity: "INFO",
-    details: `Completed batch ${batch.batch_code} (${batch.completed_quantity}/${batch.target_quantity} units, ${batch.defect_count} defects); released ${asset?.asset_code ?? batch.equipment_asset_id} to ONLINE.`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(batch), audit_id: audit.id };
-}
-
-export async function markContractFabricated(
-  actorBadgeId: string,
-  contractId: string
-): Promise<ServiceResult<ContractRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === contractId);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
-  }
-
-  const gate = assertStageGateTransition(
-    contract,
-    "DESIGN_VERIFIED",
-    "FABRICATED"
-  );
-  if (!gate.ok) {
-    return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
-  }
-
-  const contractBatches = db.production_batches.filter(
-    (b) => b.contract_id === contract.id
-  );
-  const completedCount = contractBatches.filter(
-    (b) => b.status === "COMPLETED"
-  ).length;
-  const inProgressCount = contractBatches.filter(
-    (b) => b.status === "IN_PROGRESS"
-  ).length;
-
-  if (completedCount === 0) {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Cannot mark ${contract.contract_number} fabricated: complete at least one CNC production batch first.`,
-    };
-  }
-  if (inProgressCount > 0) {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Cannot mark ${contract.contract_number} fabricated while ${inProgressCount} CNC batch(es) are still IN_PROGRESS.`,
-    };
-  }
-
-  contract.stage = "FABRICATED";
-  contract.updated_at = new Date().toISOString();
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CONTRACT_FABRICATED",
-    entity_table: "contracts",
-    entity_id: contract.id,
-    severity: "INFO",
-    details: `Advanced ${contract.contract_number} to FABRICATED (${completedCount} completed lot(s)) — unlocked BP4 Live-Fire AS9100 QA.`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(contract), audit_id: audit.id };
-}
-
-export async function restockInventoryItem(
-  actorBadgeId: string,
-  input: RestockMaterialInput
-): Promise<ServiceResult<InventoryItemRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  if (!Number.isFinite(input.add_quantity) || input.add_quantity <= 0) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Restock quantity must be a positive number.",
-    };
-  }
-
-  const db = getMockDb();
-  const item = db.inventory_items.find((i) => i.id === input.inventory_item_id);
-  if (!item) {
-    return { ok: false, code: "NOT_FOUND", error: "Inventory item not found." };
-  }
-
-  item.quantity_on_hand =
-    Math.round((item.quantity_on_hand + input.add_quantity) * 100) / 100;
-  if (input.lot_number?.trim()) {
-    item.lot_number = input.lot_number.trim().toUpperCase();
-  }
-  item.updated_at = new Date().toISOString();
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "INVENTORY_RESTOCKED",
-    entity_table: "inventory_items",
-    entity_id: item.id,
-    severity: "INFO",
-    details: `Replenished ${item.item_name} (${item.sku}) by +${input.add_quantity} ${item.unit_of_measure} → new balance ${item.quantity_on_hand} ${item.unit_of_measure} (Lot ${item.lot_number}).`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(item), audit_id: audit.id };
-}
-
-export async function toggleEquipmentMaintenance(
-  actorBadgeId: string,
-  assetId: string
-): Promise<ServiceResult<EquipmentAssetRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const asset = db.equipment_assets.find((e) => e.id === assetId);
-  if (!asset) {
-    return { ok: false, code: "NOT_FOUND", error: "Equipment asset not found." };
-  }
-  if (asset.status === "BUSY") {
-    return {
-      ok: false,
-      code: "EQUIPMENT_UNAVAILABLE",
-      error: `Cannot toggle maintenance on ${asset.asset_code} while BUSY on an active CNC batch. Halt or complete the batch first.`,
-    };
-  }
-
-  if (asset.status === "MAINTENANCE") {
-    asset.status = "ONLINE";
-    asset.utilization_pct = asset.asset_type === "CNC_MILL" ? 15 : 22;
-  } else {
-    asset.status = "MAINTENANCE";
-    asset.utilization_pct = 0;
-  }
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action:
-      asset.status === "MAINTENANCE"
-        ? "EQUIPMENT_MAINTENANCE_START"
-        : "EQUIPMENT_RETURNED_ONLINE",
-    entity_table: "equipment_assets",
-    entity_id: asset.id,
-    severity: asset.status === "MAINTENANCE" ? "WARNING" : "INFO",
-    details: `Set ${asset.asset_code} (${asset.asset_name}) status to ${asset.status}.`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(asset), audit_id: audit.id };
-}
-
-export async function logEquipmentCalibration(
-  actorBadgeId: string,
-  assetId: string
-): Promise<ServiceResult<EquipmentAssetRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["MFG_TECH"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const asset = db.equipment_assets.find((e) => e.id === assetId);
-  if (!asset) {
-    return { ok: false, code: "NOT_FOUND", error: "Equipment asset not found." };
-  }
-
-  const now = new Date();
-  const nextMaint = new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000);
-  asset.last_calibration_at = now.toISOString();
-  asset.next_maintenance_at = nextMaint.toISOString();
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "EQUIPMENT_CALIBRATED",
-    entity_table: "equipment_assets",
-    entity_id: asset.id,
-    severity: "INFO",
-    details: `Logged AS9100 precision calibration verification for ${asset.asset_code} (${asset.firmware_version}).`,
-    ip_source: "SCADA-172.16.4.8",
-  });
-
-  return { ok: true, data: cloneData(asset), audit_id: audit.id };
-}
-
-// ----------------------------------------------------------------------------
-// BP4 — Live-Fire Ballistic Telemetry & AS9100 QA Certification (/qa-testing)
-// ----------------------------------------------------------------------------
-
-export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
-  const db = getMockDb();
-  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
-  const contractMap = new Map(db.contracts.map((c) => [c.id, c]));
-  const batchMap = new Map(db.production_batches.map((b) => [b.id, b]));
-  const equipmentMap = new Map(db.equipment_assets.map((e) => [e.id, e]));
-  const userMap = new Map(db.users.map((u) => [u.id, u]));
-
-  const qaEligibleStages: ContractStage[] = [
-    "FABRICATED",
-    "AS9100_CERTIFIED",
-    "ITAR_DISPATCHED",
-  ];
-
-  const eligible_contracts: QaContractOption[] = db.contracts
-    .filter((c) => qaEligibleStages.includes(c.stage))
-    .map((contract) => {
-      const partner = partnerMap.get(contract.partner_id);
-      if (!partner) {
-        throw new Error(`Missing partner ${contract.partner_id}`);
-      }
-      const completedBatch =
-        [...db.production_batches]
-          .reverse()
-          .find(
-            (b) => b.contract_id === contract.id && b.status === "COMPLETED"
-          ) ??
-        db.production_batches.find((b) => b.contract_id === contract.id) ??
-        null;
-      const contractTests = db.live_fire_tests.filter(
-        (t) => t.contract_id === contract.id
-      );
-      const passed = contractTests.filter((t) => t.as9100_pass);
-      const failed = contractTests.filter((t) => !t.as9100_pass);
-      const latestPass = passed[passed.length - 1] ?? null;
-
-      return {
-        contract: cloneData(contract),
-        partner: cloneData(partner),
-        completed_batch: completedBatch ? cloneData(completedBatch) : null,
-        passed_tests_count: passed.length,
-        failed_tests_count: failed.length,
-        latest_certificate_number: latestPass?.certificate_number ?? null,
-        can_certify_as9100:
-          contract.stage === "FABRICATED" && passed.length >= 1,
-      };
-    });
-
-  const tests: LiveFireTestView[] = [...db.live_fire_tests]
-    .reverse()
-    .map((test) => {
-      const contract = contractMap.get(test.contract_id);
-      const partner = contract ? partnerMap.get(contract.partner_id) : null;
-      const batch = batchMap.get(test.batch_id);
-      const rig = equipmentMap.get(test.rig_asset_id);
-      const inspector = userMap.get(test.inspector_id);
-      return {
-        test: cloneData(test),
-        contract_number: contract?.contract_number ?? test.contract_id,
-        contract_title: contract?.title ?? "Defense Contract",
-        partner_name: partner?.organization_name ?? "Defense Partner",
-        batch_code: batch?.batch_code ?? test.batch_id,
-        rig_code: rig?.asset_code ?? "RIG-BAL-01",
-        inspector_name: inspector?.full_name ?? "QA Inspector",
-        inspector_badge_id: inspector?.badge_id ?? "CAC-QA-004",
-      };
-    });
-
-  const rig =
-    db.equipment_assets.find((e) => e.asset_type === "BALLISTIC_RIG") ?? null;
-
-  return {
-    eligible_contracts,
-    tests,
-    rig_asset: rig ? cloneData(rig) : null,
-  };
-}
-
-export async function runLiveFireTelemetryCapture(
-  actorBadgeId: string,
-  input: RunLiveFireCaptureInput
-): Promise<ServiceResult<LiveFireTestRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["QA_INSPECTOR"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === input.contract_id);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
-  }
-  if (contract.stage === "ITAR_DISPATCHED") {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Contract ${contract.contract_number} is sealed at ITAR_DISPATCHED and cannot accept new live-fire tests.`,
-    };
-  }
-  if (
-    contract.stage !== "FABRICATED" &&
-    contract.stage !== "AS9100_CERTIFIED"
-  ) {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Live-fire QA requires a FABRICATED lot (${contract.contract_number} is at ${contract.stage}).`,
-    };
-  }
-
-  const batch = db.production_batches.find(
-    (b) => b.id === input.batch_id && b.contract_id === contract.id
-  );
-  if (!batch) {
-    return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: "Linked completed production batch not found for this contract.",
-    };
-  }
-
-  const rig = db.equipment_assets.find((e) => e.asset_type === "BALLISTIC_RIG");
-  if (!rig || rig.status === "MAINTENANCE" || rig.status === "OFFLINE") {
-    return {
-      ok: false,
-      code: "EQUIPMENT_UNAVAILABLE",
-      error: "RIG-BAL-01 firing chamber telemetry rig is offline or in maintenance.",
-    };
-  }
-
-  const rounds = Math.min(100, Math.max(1, Math.round(input.rounds_fired)));
-  const simForContract = db.ballistic_simulations.find((s) =>
-    db.blueprints.some(
-      (bp) => bp.id === s.blueprint_id && bp.contract_id === contract.id
-    )
-  );
-
-  const generated = generateLiveFireTelemetry({
-    rounds_fired: rounds,
-    inject_fault: input.inject_fault,
-    seed_offset: db.live_fire_tests.length + rounds,
-    target_velocity_mps: simForContract
-      ? Math.min(1650, Math.max(820, simForContract.muzzle_velocity_mps))
-      : 930,
-  });
-
-  const nextSeq = db.live_fire_tests.length + 1;
-  const suffix = contract.contract_number.slice(-4);
-  const certNumber = generated.as9100_pass
-    ? `AS9100-2026-${String(4000 + nextSeq * 17).slice(-4)}`
-    : null;
-
-  const defaultNotes = generated.as9100_pass
-    ? `Nominal RIG-BAL-01 live-fire series (${rounds} rounds). All AS9100D pressure, velocity, and dispersion tolerances satisfied.`
-    : `FAULT DETECTED: ${generated.failure_reasons.join("; ")}. Lot quarantined pending engineering disposition.`;
-
-  const record: LiveFireTestRecord = {
-    id: `lft-${String(nextSeq).padStart(3, "0")}`,
-    test_code: `LFT-2026-${suffix}-${String(nextSeq).padStart(2, "0")}`,
-    contract_id: contract.id,
-    batch_id: batch.id,
-    rig_asset_id: rig.id,
-    inspector_id: auth.actor.id,
-    rounds_fired: rounds,
-    mean_velocity_mps: generated.mean_velocity_mps,
-    peak_pressure_mpa: generated.peak_pressure_mpa,
-    dispersion_moa: generated.dispersion_moa,
-    as9100_pass: generated.as9100_pass,
-    certificate_number: certNumber,
-    telemetry_series_json: generated.telemetry_series_json,
-    notes: input.notes?.trim() ? input.notes.trim() : defaultNotes,
-    tested_at: new Date().toISOString(),
-  };
-
-  db.live_fire_tests.push(record);
-  rig.utilization_pct = Math.min(82, Math.max(42, 48 + (nextSeq % 4) * 8));
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: generated.as9100_pass
-      ? "LIVE_FIRE_AS9100_PASS"
-      : "LIVE_FIRE_AS9100_FAIL",
-    entity_table: "live_fire_tests",
-    entity_id: record.id,
-    severity: generated.as9100_pass ? "INFO" : "CRITICAL",
-    details: generated.as9100_pass
-      ? `Captured ${record.test_code} (${rounds} rds, ${record.peak_pressure_mpa} MPa, ${record.dispersion_moa} MOA) — Issued ${certNumber}.`
-      : `Captured ${record.test_code} FAILED AS9100 (${record.peak_pressure_mpa} MPa, ${record.dispersion_moa} MOA) — Dispatch blocked.`,
-    ip_source: "RANGE-10.42.5.30",
-  });
-
-  return { ok: true, data: cloneData(record), audit_id: audit.id };
-}
-
-export async function certifyAs9100AndUnlockItar(
-  actorBadgeId: string,
-  contractId: string
-): Promise<ServiceResult<ContractRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["QA_INSPECTOR"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === contractId);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
-  }
-
-  const gate = assertStageGateTransition(
-    contract,
-    "FABRICATED",
-    "AS9100_CERTIFIED"
-  );
-  if (!gate.ok) {
-    return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
-  }
-
-  const passingTests = db.live_fire_tests.filter(
-    (t) => t.contract_id === contract.id && t.as9100_pass
-  );
-  if (passingTests.length === 0) {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `AS9100 certification blocked for ${contract.contract_number}: at least one passing live-fire telemetry capture is required.`,
-    };
-  }
-
-  const latestPass = passingTests[passingTests.length - 1];
-  const partner = db.partners.find((p) => p.id === contract.partner_id);
-  const now = new Date().toISOString();
-
-  contract.stage = "AS9100_CERTIFIED";
-  contract.updated_at = now;
-
-  // Provision or update linked ITAR dispatch queue record for BP5
-  const existingDispatch = db.itar_dispatches.find(
-    (d) => d.contract_id === contract.id
-  );
-  if (existingDispatch) {
-    existingDispatch.batch_id = latestPass.batch_id;
-    if (existingDispatch.clearance_status !== "DISPATCHED") {
-      existingDispatch.clearance_status = partner?.itar_verified
-        ? "PENDING_REVIEW"
-        : "HOLD_UNVERIFIED_PARTNER";
-    }
-  } else {
-    const itarOfficer =
-      db.users.find((u) => u.role === "ITAR_OFFICER") ?? auth.actor;
-    const nextNum = String(db.itar_dispatches.length + 1).padStart(3, "0");
-    db.itar_dispatches.push({
-      id: `dsp-${nextNum}`,
-      dispatch_code: `ITAR-2026-${contract.contract_number.slice(-4)}`,
-      contract_id: contract.id,
-      batch_id: latestPass.batch_id,
-      partner_id: contract.partner_id,
-      officer_id: itarOfficer.id,
-      export_license_number: null,
-      hsm_signature_hash: null,
-      clearance_status: partner?.itar_verified
-        ? "PENDING_REVIEW"
-        : "HOLD_UNVERIFIED_PARTNER",
-      transport_manifest_id: null,
-      cleared_at: null,
-      dispatched_at: null,
-    });
-  }
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "CONTRACT_AS9100_CERTIFIED",
-    entity_table: "contracts",
-    entity_id: contract.id,
-    severity: "INFO",
-    details: `Certified ${contract.contract_number} under ${latestPass.certificate_number ?? "AS9100"} — unlocked BP5 ITAR Compliance Gateway.`,
-    ip_source: "RANGE-10.42.5.30",
-  });
-
-  return { ok: true, data: cloneData(contract), audit_id: audit.id };
-}
-
-// ----------------------------------------------------------------------------
-// BP5 — ITAR Export Clearance & Cryptographic Audit Ledger (/itar-compliance)
-// ----------------------------------------------------------------------------
-
-function computeAuditChainVerificationInternal(): AuditChainVerificationResult {
-  const db = getMockDb();
-  const logs = db.audit_logs;
-  const hasActiveTamper = Boolean(getTamperBackup());
-
+function evaluateAuditChainFromRows(
+  logs: AuditLogRecord[],
+  hasActiveTamper: boolean
+): AuditChainVerificationResult {
   let expectedPrev = GENESIS_AUDIT_HASH;
   for (let i = 0; i < logs.length; i++) {
     const log = logs[i];
@@ -2039,17 +364,2384 @@ function computeAuditChainVerificationInternal(): AuditChainVerificationResult {
   };
 }
 
+async function computeAuditChainVerificationInternal(): Promise<AuditChainVerificationResult> {
+  const [logsRes, backupRes] = await Promise.all([
+    dbQuery("SELECT * FROM audit_logs ORDER BY seq_no ASC"),
+    dbQuery("SELECT log_id FROM audit_tamper_backups LIMIT 1"),
+  ]);
+
+  return evaluateAuditChainFromRows(
+    logsRes.rows.map(mapAuditLogRow),
+    backupRes.rows.length > 0
+  );
+}
+
+// ----------------------------------------------------------------------------
+// Authentication & Session Services
+// ----------------------------------------------------------------------------
+
+export async function getDemoPinHint(): Promise<string> {
+  return DEMO_CAC_PIN;
+}
+
+export async function listUsers(): Promise<SafeUserProfile[]> {
+  const res = await dbQuery(
+    "SELECT * FROM users ORDER BY created_at ASC, badge_id ASC"
+  );
+  return res.rows.map(mapUserRow).map(toSafeUser);
+}
+
+export async function getUserByBadgeId(
+  badgeId: string
+): Promise<SafeUserProfile | null> {
+  const normalized = badgeId.trim().toUpperCase();
+  if (!normalized) return null;
+  const res = await dbQuery(
+    "SELECT * FROM users WHERE UPPER(badge_id) = $1 LIMIT 1",
+    [normalized]
+  );
+  return res.rows[0] ? toSafeUser(mapUserRow(res.rows[0])) : null;
+}
+
+export async function authenticateWithBadge(
+  badgeId: string,
+  pin: string
+): Promise<AuthResult> {
+  const normalizedBadge = badgeId.trim().toUpperCase();
+  const trimmedPin = pin.trim();
+
+  if (!normalizedBadge) {
+    return { success: false, error: "CAC/PIV Badge ID is required." };
+  }
+  if (!trimmedPin) {
+    return { success: false, error: "4-digit CAC PIN is required." };
+  }
+
+  return withTransaction(async (client) => {
+    const res = await client.query(
+      "SELECT * FROM users WHERE UPPER(badge_id) = $1 AND is_active = TRUE LIMIT 1",
+      [normalizedBadge]
+    );
+    if (res.rows.length === 0) {
+      return {
+        success: false,
+        error: `Unrecognized or revoked CAC Badge "${normalizedBadge}".`,
+      };
+    }
+
+    const user = mapUserRow(res.rows[0]);
+    const hashedAttempt = sha256Hex(trimmedPin);
+
+    if (hashedAttempt !== user.pin_hash) {
+      await appendAuditLogTx(client, {
+        actor: user,
+        action: "AUTH_PIN_FAILED",
+        entity_table: "users",
+        entity_id: user.id,
+        severity: "WARNING",
+        details: `Failed CAC PIN authentication attempt for ${user.badge_id}.`,
+      });
+      return {
+        success: false,
+        error:
+          "Invalid CAC PIN. Use demo PIN 2026 or the Quick Demo Role Switcher.",
+      };
+    }
+
+    const updatedRes = await client.query(
+      "UPDATE users SET last_login_at = NOW() WHERE id = $1 RETURNING *",
+      [user.id]
+    );
+    const updatedUser = mapUserRow(updatedRes.rows[0]);
+
+    await appendAuditLogTx(client, {
+      actor: updatedUser,
+      action: "AUTH_CAC_LOGIN",
+      entity_table: "users",
+      entity_id: updatedUser.id,
+      severity: "INFO",
+      details: `CAC/PIV session verified for ${updatedUser.full_name} (${updatedUser.role}).`,
+    });
+
+    return { success: true, user: toSafeUser(updatedUser) };
+  });
+}
+
+export async function switchDemoRole(role: UserRole): Promise<AuthResult> {
+  return withTransaction(async (client) => {
+    const res = await client.query(
+      "SELECT * FROM users WHERE role = $1 AND is_active = TRUE ORDER BY created_at ASC LIMIT 1",
+      [role]
+    );
+    if (res.rows.length === 0) {
+      return {
+        success: false,
+        error: `No active demo account for role ${role}.`,
+      };
+    }
+
+    const user = mapUserRow(res.rows[0]);
+    const updatedRes = await client.query(
+      "UPDATE users SET last_login_at = NOW() WHERE id = $1 RETURNING *",
+      [user.id]
+    );
+    const updatedUser = mapUserRow(updatedRes.rows[0]);
+
+    await appendAuditLogTx(client, {
+      actor: updatedUser,
+      action: "AUTH_ROLE_SWITCH",
+      entity_table: "users",
+      entity_id: updatedUser.id,
+      severity: "INFO",
+      details: `Demo session switched to ${updatedUser.badge_id} (${updatedUser.role}).`,
+    });
+
+    return { success: true, user: toSafeUser(updatedUser) };
+  });
+}
+
+export async function resetDemoDatabase(): Promise<void> {
+  await resetAndSeedPostgresDb();
+}
+
+export async function resetDemoEnvironment(): Promise<void> {
+  await resetDemoDatabase();
+}
+
+// ----------------------------------------------------------------------------
+// Core 12-Table Typed Read Services
+// ----------------------------------------------------------------------------
+
+export async function listPartners(): Promise<PartnerRecord[]> {
+  const res = await dbQuery("SELECT * FROM partners ORDER BY created_at ASC");
+  return res.rows.map(mapPartnerRow);
+}
+
+export async function listContracts(): Promise<ContractRecord[]> {
+  const res = await dbQuery(
+    "SELECT * FROM contracts ORDER BY created_at DESC, contract_number ASC"
+  );
+  return res.rows.map(mapContractRow);
+}
+
+export async function listBlueprints(): Promise<BlueprintRecord[]> {
+  const res = await dbQuery("SELECT * FROM blueprints ORDER BY created_at ASC");
+  return res.rows.map(mapBlueprintRow);
+}
+
+export async function listBallisticSimulations(): Promise<
+  BallisticSimulationRecord[]
+> {
+  const res = await dbQuery(
+    "SELECT * FROM ballistic_simulations ORDER BY simulated_at ASC"
+  );
+  return res.rows.map(mapSimulationRow);
+}
+
+export async function listInventoryItems(): Promise<InventoryItemRecord[]> {
+  const res = await dbQuery(
+    "SELECT * FROM inventory_items ORDER BY sku ASC"
+  );
+  return res.rows.map(mapInventoryRow);
+}
+
+export async function listEquipmentAssets(): Promise<EquipmentAssetRecord[]> {
+  const res = await dbQuery(
+    "SELECT * FROM equipment_assets ORDER BY asset_code ASC"
+  );
+  return res.rows.map(mapEquipmentRow);
+}
+
+export async function listProductionBatches(): Promise<
+  ProductionBatchRecord[]
+> {
+  const res = await dbQuery(
+    "SELECT * FROM production_batches ORDER BY started_at ASC NULLS LAST, batch_code ASC"
+  );
+  return res.rows.map(mapBatchRow);
+}
+
+export async function listBatchBomUsage(): Promise<BatchBomUsageRecord[]> {
+  const res = await dbQuery(
+    "SELECT * FROM batch_bom_usage ORDER BY deducted_at ASC"
+  );
+  return res.rows.map(mapBatchBomRow);
+}
+
+export async function listLiveFireTests(): Promise<LiveFireTestRecord[]> {
+  const res = await dbQuery(
+    "SELECT * FROM live_fire_tests ORDER BY tested_at ASC"
+  );
+  return res.rows.map(mapLiveFireRow);
+}
+
+export async function listItarDispatches(): Promise<ItarDispatchRecord[]> {
+  const res = await dbQuery(
+    "SELECT * FROM itar_dispatches ORDER BY dispatch_code ASC"
+  );
+  return res.rows.map(mapItarDispatchRow);
+}
+
+export async function listAuditLogs(): Promise<AuditLogRecord[]> {
+  const res = await dbQuery("SELECT * FROM audit_logs ORDER BY seq_no DESC");
+  return res.rows.map(mapAuditLogRow);
+}
+
+export async function getInfrastructureHealth(): Promise<
+  InfrastructureNodeHealth[]
+> {
+  const start = performance.now();
+  const eqRes = await dbQuery(
+    "SELECT * FROM equipment_assets WHERE asset_type = 'CNC_MILL'"
+  );
+  const latencyMs = performance.now() - start;
+  return buildInfrastructureNodes(eqRes.rows.map(mapEquipmentRow), latencyMs);
+}
+
+// ----------------------------------------------------------------------------
+// Composite Dashboard Aggregator (Single-Batch Deduplicated WAN Query)
+// ----------------------------------------------------------------------------
+
+export async function getDashboardSnapshot(): Promise<DashboardSnapshot> {
+  const start = performance.now();
+  const [
+    contractsRes,
+    partnersRes,
+    usersRes,
+    batchesRes,
+    equipmentRes,
+    testsRes,
+    dispatchesRes,
+    inventoryRes,
+    auditsAscRes,
+    backupRes,
+  ] = await Promise.all([
+    dbQuery(
+      "SELECT * FROM contracts ORDER BY created_at DESC, contract_number ASC"
+    ),
+    dbQuery("SELECT * FROM partners ORDER BY created_at ASC"),
+    dbQuery("SELECT * FROM users ORDER BY created_at ASC"),
+    dbQuery(
+      "SELECT * FROM production_batches ORDER BY started_at DESC NULLS LAST, batch_code ASC"
+    ),
+    dbQuery("SELECT * FROM equipment_assets ORDER BY asset_code ASC"),
+    dbQuery("SELECT * FROM live_fire_tests"),
+    dbQuery("SELECT * FROM itar_dispatches"),
+    dbQuery("SELECT * FROM inventory_items ORDER BY sku ASC"),
+    dbQuery("SELECT * FROM audit_logs ORDER BY seq_no ASC"),
+    dbQuery("SELECT log_id FROM audit_tamper_backups LIMIT 1"),
+  ]);
+  const latencyMs = performance.now() - start;
+
+  const contracts = contractsRes.rows.map(mapContractRow);
+  const partners = partnersRes.rows.map(mapPartnerRow);
+  const partnerMap = new Map(partners.map((p) => [p.id, p]));
+  const userMap = new Map(
+    usersRes.rows.map(mapUserRow).map((u) => [u.id, toSafeUser(u)])
+  );
+  const batches = batchesRes.rows.map(mapBatchRow);
+  const equipment = equipmentRes.rows.map(mapEquipmentRow);
+  const tests = testsRes.rows.map(mapLiveFireRow);
+  const dispatches = dispatchesRes.rows.map(mapItarDispatchRow);
+  const inventory = inventoryRes.rows.map(mapInventoryRow);
+  const allAuditsAsc = auditsAscRes.rows.map(mapAuditLogRow);
+  const recent_audits = [...allAuditsAsc].reverse().slice(0, 5);
+  const audit_chain_status = evaluateAuditChainFromRows(
+    allAuditsAsc,
+    backupRes.rows.length > 0
+  );
+  const infrastructure = buildInfrastructureNodes(equipment, latencyMs);
+
+  const contractRows: ContractPipelineRow[] = contracts.map((contract) => {
+    const partner = partnerMap.get(contract.partner_id);
+    if (!partner) {
+      throw new Error(
+        `Missing partner ${contract.partner_id} for contract ${contract.id}`
+      );
+    }
+    const activeBatch =
+      batches.find(
+        (b) => b.contract_id === contract.id && b.status === "IN_PROGRESS"
+      ) ??
+      batches.find((b) => b.contract_id === contract.id) ??
+      null;
+    const dispatch =
+      dispatches.find((d) => d.contract_id === contract.id) ?? null;
+
+    return {
+      contract,
+      partner,
+      director: userMap.get(contract.assigned_director_id) ?? null,
+      active_batch_code: activeBatch?.batch_code ?? null,
+      itar_clearance_status: dispatch?.clearance_status ?? null,
+    };
+  });
+
+  const totalPipelineValue = contractRows.reduce(
+    (sum, r) => sum + r.contract.contract_value_usd,
+    0
+  );
+
+  const activeBatches = batches.filter(
+    (b) => b.status === "IN_PROGRESS" || b.status === "QUEUED"
+  );
+  const cncAssets = equipment.filter((e) => e.asset_type === "CNC_MILL");
+  const busyCncCount = cncAssets.filter((e) => e.status === "BUSY").length;
+
+  const totalTests = tests.length;
+  const passedTests = tests.filter((t) => t.as9100_pass).length;
+  const passRatePct =
+    totalTests > 0 ? Math.round((passedTests / totalTests) * 1000) / 10 : 0;
+
+  const pendingItar = dispatches.filter(
+    (d) =>
+      d.clearance_status === "PENDING_REVIEW" ||
+      d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
+  );
+  const itarHolds = dispatches.filter(
+    (d) => d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
+  ).length;
+
+  const metrics: DashboardMetrics = {
+    total_pipeline_value_usd: totalPipelineValue,
+    total_contracts_count: contractRows.length,
+    active_cnc_batches_count: activeBatches.length,
+    total_cnc_units_busy: busyCncCount,
+    total_cnc_units_count: cncAssets.length,
+    as9100_pass_rate_pct: passRatePct,
+    as9100_passed_count: passedTests,
+    as9100_total_tests: totalTests,
+    pending_itar_clearances_count: pendingItar.length,
+    itar_holds_count: itarHolds,
+  };
+
+  const alerts: OperationalAlert[] = [];
+
+  if (!audit_chain_status.intact) {
+    alerts.push({
+      id: "alert-hsm-chain-breach",
+      severity: "CRITICAL",
+      code: "HSM-CHAIN-BREACH",
+      title: "Cryptographic audit chain compromised",
+      description: `Tampering detected at ${audit_chain_status.first_broken_log_id ?? "ledger entry"} (${audit_chain_status.verified_count} of ${audit_chain_status.total_records} records verified before mismatch).`,
+      target_route: "/itar-compliance?tab=audit",
+      action_label: "Inspect audit chain",
+    });
+  }
+
+  for (const item of inventory) {
+    if (item.quantity_on_hand <= item.reorder_level) {
+      alerts.push({
+        id: `alert-inv-${item.id}`,
+        severity: "WARNING",
+        code: "ERP-STOCK-LOW",
+        title: `${item.item_name} at or below reorder threshold`,
+        description: `${item.quantity_on_hand} ${item.unit_of_measure} on hand vs ${item.reorder_level} ${item.unit_of_measure} minimum (${item.storage_vault}).`,
+        target_route: "/manufacturing?tab=inventory",
+        action_label: "Inspect BOM stock",
+      });
+    }
+  }
+
+  for (const dispatch of dispatches) {
+    if (dispatch.clearance_status === "HOLD_UNVERIFIED_PARTNER") {
+      const partner = partnerMap.get(dispatch.partner_id);
+      alerts.push({
+        id: `alert-itar-${dispatch.id}`,
+        severity: "CRITICAL",
+        code: "ITAR-HOLD-DDTC",
+        title: `ITAR hold — ${partner?.organization_name ?? "Partner"} unverified`,
+        description: `Dispatch ${dispatch.dispatch_code} is blocked until DDTC registration is verified by an ITAR Compliance Officer.`,
+        target_route: `/itar-compliance?contract=${encodeURIComponent(dispatch.contract_id)}`,
+        action_label: "Review ITAR gate",
+      });
+    }
+  }
+
+  return {
+    metrics,
+    contracts: contractRows,
+    infrastructure,
+    equipment,
+    alerts,
+    recent_audits,
+    audit_chain_status,
+  };
+}
+
+// ----------------------------------------------------------------------------
+// BP1 — Defense Contracts & Partners Services (/contracts)
+// ----------------------------------------------------------------------------
+
+export async function getContractsModuleData(): Promise<ContractsModuleData> {
+  const [contracts, partnersRes] = await Promise.all([
+    loadContractPipelineRows(),
+    dbQuery("SELECT * FROM partners ORDER BY created_at ASC"),
+  ]);
+
+  const partnersList = partnersRes.rows.map(mapPartnerRow);
+  const partners: PartnerDirectoryRow[] = partnersList.map((partner) => {
+    const partnerContracts = contracts.filter(
+      (row) => row.contract.partner_id === partner.id
+    );
+    return {
+      partner,
+      contract_count: partnerContracts.length,
+      total_value_usd: partnerContracts.reduce(
+        (sum, row) => sum + row.contract.contract_value_usd,
+        0
+      ),
+    };
+  });
+
+  return { contracts, partners };
+}
+
+export async function registerPartner(
+  actorBadgeId: string,
+  input: RegisterPartnerInput
+): Promise<ServiceResult<PartnerRecord>> {
+  const orgName = input.organization_name.trim();
+  const cage = input.cage_code.trim().toUpperCase();
+  const officer = input.contact_officer.trim();
+  const email = input.contact_email.trim();
+  const country = input.country_code.trim().toUpperCase() || "US";
+
+  if (!orgName || cage.length < 4 || !officer || !email) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error:
+        "Organization name, CAGE code (4–5 chars), contact officer, and email are required.",
+    };
+  }
+  if (country.length !== 2) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Country code must be a 2-letter ISO code (e.g. US).",
+    };
+  }
+
+  try {
+    return await withTransaction(async (client) => {
+      const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+        "CONTRACTING_DIRECTOR",
+      ]);
+      if (!auth.ok) {
+        return { ok: false, code: "FORBIDDEN", error: auth.error };
+      }
+
+      const dup = await client.query(
+        "SELECT id FROM partners WHERE UPPER(cage_code) = $1 LIMIT 1",
+        [cage]
+      );
+      if (dup.rows.length > 0) {
+        return {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          error: `Partner with CAGE code "${cage}" already exists in the registry.`,
+        };
+      }
+
+      const inserted = await client.query(
+        `INSERT INTO partners (
+           organization_name, cage_code, partner_type, itar_verified,
+           ddtc_registration_code, contact_officer, contact_email, country_code
+         ) VALUES ($1,$2,$3,FALSE,$4,$5,$6,$7)
+         RETURNING *`,
+        [
+          orgName,
+          cage,
+          input.partner_type,
+          input.ddtc_registration_code?.trim() || null,
+          officer,
+          email,
+          country,
+        ]
+      );
+
+      const record = mapPartnerRow(inserted.rows[0]);
+      const audit = await appendAuditLogTx(client, {
+        actor: auth.actor,
+        action: "PARTNER_REGISTERED",
+        entity_table: "partners",
+        entity_id: record.id,
+        severity: "INFO",
+        details: `Registered defense partner ${record.organization_name} (CAGE ${record.cage_code}, ITAR verification pending).`,
+        ip_source: "SIPR-10.42.1.11",
+      });
+
+      return { ok: true, data: record, audit_id: audit.id };
+    });
+  } catch (err) {
+    if (isPgUniqueViolation(err)) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Partner with CAGE code "${cage}" already exists in the registry.`,
+      };
+    }
+    throw err;
+  }
+}
+
+export async function togglePartnerItarVerification(
+  actorBadgeId: string,
+  partnerId: string,
+  verify: boolean,
+  ddtcCode?: string
+): Promise<ServiceResult<PartnerRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "ITAR_OFFICER",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const res = await client.query(
+      "SELECT * FROM partners WHERE id = $1 FOR UPDATE",
+      [partnerId]
+    );
+    if (res.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Partner record not found.",
+      };
+    }
+
+    const existing = mapPartnerRow(res.rows[0]);
+    const nextDdtc = verify
+      ? ddtcCode?.trim() ||
+        existing.ddtc_registration_code ||
+        `DDTC-2026-${existing.cage_code}`
+      : existing.ddtc_registration_code;
+
+    const updatedRes = await client.query(
+      "UPDATE partners SET itar_verified = $2, ddtc_registration_code = $3 WHERE id = $1 RETURNING *",
+      [partnerId, verify, nextDdtc]
+    );
+    const partner = mapPartnerRow(updatedRes.rows[0]);
+
+    if (verify) {
+      await client.query(
+        `UPDATE itar_dispatches
+         SET clearance_status = 'PENDING_REVIEW'
+         WHERE partner_id = $1 AND clearance_status = 'HOLD_UNVERIFIED_PARTNER'`,
+        [partner.id]
+      );
+    } else {
+      await client.query(
+        `UPDATE itar_dispatches
+         SET clearance_status = 'HOLD_UNVERIFIED_PARTNER'
+         WHERE partner_id = $1 AND clearance_status = 'PENDING_REVIEW'`,
+        [partner.id]
+      );
+    }
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: verify ? "PARTNER_ITAR_VERIFIED" : "PARTNER_ITAR_REVOKED",
+      entity_table: "partners",
+      entity_id: partner.id,
+      severity: verify ? "INFO" : "CRITICAL",
+      details: verify
+        ? `Verified DDTC/ITAR standing for ${partner.organization_name} (${partner.ddtc_registration_code}).`
+        : `Revoked ITAR verification for ${partner.organization_name}; pending dispatches placed on HOLD.`,
+      ip_source: "VAULT-10.42.9.2",
+    });
+
+    return { ok: true, data: partner, audit_id: audit.id };
+  });
+}
+
+export async function submitNewBid(
+  actorBadgeId: string,
+  input: SubmitBidInput
+): Promise<ServiceResult<ContractRecord>> {
+  const contractNumber = input.contract_number.trim().toUpperCase();
+  const title = input.title.trim();
+
+  if (!contractNumber || !title) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Contract number and program title are required.",
+    };
+  }
+  if (input.contract_value_usd <= 0 || input.quantity_units <= 0) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Contract value and unit quantity must be greater than zero.",
+    };
+  }
+
+  try {
+    return await withTransaction(async (client) => {
+      const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+        "CONTRACTING_DIRECTOR",
+      ]);
+      if (!auth.ok) {
+        return { ok: false, code: "FORBIDDEN", error: auth.error };
+      }
+
+      const partnerRes = await client.query(
+        "SELECT * FROM partners WHERE id = $1 LIMIT 1",
+        [input.partner_id]
+      );
+      if (partnerRes.rows.length === 0) {
+        return {
+          ok: false,
+          code: "NOT_FOUND",
+          error: "Selected defense partner was not found.",
+        };
+      }
+      const partner = mapPartnerRow(partnerRes.rows[0]);
+
+      const dup = await client.query(
+        "SELECT id FROM contracts WHERE UPPER(contract_number) = $1 LIMIT 1",
+        [contractNumber]
+      );
+      if (dup.rows.length > 0) {
+        return {
+          ok: false,
+          code: "VALIDATION_ERROR",
+          error: `Contract number "${contractNumber}" already exists.`,
+        };
+      }
+
+      const inserted = await client.query(
+        `INSERT INTO contracts (
+           contract_number, title, partner_id, assigned_director_id, stage,
+           contract_value_usd, quantity_units, classification, itar_controlled,
+           target_delivery_date
+         ) VALUES ($1,$2,$3,$4,'BID_SUBMITTED',$5,$6,$7,$8,$9::date)
+         RETURNING *`,
+        [
+          contractNumber,
+          title,
+          partner.id,
+          auth.actor.id,
+          Math.round(input.contract_value_usd),
+          Math.round(input.quantity_units),
+          input.classification,
+          input.itar_controlled,
+          input.target_delivery_date || "2027-06-30",
+        ]
+      );
+
+      const record = mapContractRow(inserted.rows[0]);
+      const audit = await appendAuditLogTx(client, {
+        actor: auth.actor,
+        action: "CONTRACT_BID_SUBMITTED",
+        entity_table: "contracts",
+        entity_id: record.id,
+        severity: partner.itar_verified ? "INFO" : "WARNING",
+        details: `Submitted bid ${record.contract_number} for ${partner.organization_name} ($${record.contract_value_usd.toLocaleString()})${partner.itar_verified ? "" : " [Partner ITAR Unverified]"}.`,
+        ip_source: "SIPR-10.42.1.11",
+      });
+
+      return { ok: true, data: record, audit_id: audit.id };
+    });
+  } catch (err) {
+    if (isPgUniqueViolation(err)) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Contract number "${contractNumber}" already exists.`,
+      };
+    }
+    throw err;
+  }
+}
+
+export async function awardContract(
+  actorBadgeId: string,
+  contractId: string
+): Promise<ServiceResult<ContractRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "CONTRACTING_DIRECTOR",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 FOR UPDATE",
+      [contractId]
+    );
+    if (cRes.rows.length === 0) {
+      return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+    }
+    const contract = mapContractRow(cRes.rows[0]);
+
+    const gate = assertStageGateTransition(
+      contract,
+      "BID_SUBMITTED",
+      "CONTRACT_AWARDED"
+    );
+    if (!gate.ok) {
+      return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
+    }
+
+    const pRes = await client.query(
+      "SELECT * FROM partners WHERE id = $1 LIMIT 1",
+      [contract.partner_id]
+    );
+    const partner = pRes.rows[0] ? mapPartnerRow(pRes.rows[0]) : null;
+
+    const updatedRes = await client.query(
+      `UPDATE contracts
+       SET stage = 'CONTRACT_AWARDED', awarded_at = NOW(), updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [contract.id]
+    );
+    const updated = mapContractRow(updatedRes.rows[0]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CONTRACT_AWARDED",
+      entity_table: "contracts",
+      entity_id: updated.id,
+      severity: partner?.itar_verified ? "INFO" : "WARNING",
+      details: `Awarded ${updated.contract_number} (${partner?.organization_name ?? "Partner"}) — unlocked BP2 Weapons R&D.${partner?.itar_verified === false ? " ITAR dispatch remains blocked pending DDTC verification." : ""}`,
+      ip_source: "SIPR-10.42.1.11",
+    });
+
+    return { ok: true, data: updated, audit_id: audit.id };
+  });
+}
+
+// ----------------------------------------------------------------------------
+// BP2 — Weapons R&D, Blueprint Vault & Ballistic Simulator (/engineering)
+// ----------------------------------------------------------------------------
+
+export async function getEngineeringModuleData(): Promise<EngineeringModuleData> {
+  const [allRows, blueprintsRes, simsRes, cadRes] = await Promise.all([
+    loadContractPipelineRows(),
+    dbQuery("SELECT * FROM blueprints ORDER BY created_at ASC"),
+    dbQuery(
+      "SELECT * FROM ballistic_simulations ORDER BY simulated_at DESC"
+    ),
+    dbQuery(
+      "SELECT * FROM equipment_assets WHERE asset_type IN ('AIRGAPPED_CAD', 'COMPUTE_BLADE') ORDER BY asset_code ASC"
+    ),
+  ]);
+
+  const eligible = allRows.filter(
+    (row) => row.contract.stage !== "BID_SUBMITTED"
+  );
+
+  return {
+    eligible_contracts: eligible,
+    blueprints: blueprintsRes.rows.map(mapBlueprintRow),
+    simulations: simsRes.rows.map(mapSimulationRow),
+    cad_assets: cadRes.rows.map(mapEquipmentRow),
+  };
+}
+
+export async function registerBlueprint(
+  actorBadgeId: string,
+  input: RegisterBlueprintInput
+): Promise<ServiceResult<BlueprintRecord>> {
+  const code = input.blueprint_code.trim().toUpperCase();
+  const title = input.title.trim();
+  const revision = input.revision.trim().toUpperCase() || "REV-1.0";
+  const materialSpec = input.material_spec.trim();
+
+  if (!code || !title || !materialSpec) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Blueprint code, title, and material specification are required.",
+    };
+  }
+  if (input.caliber_mm <= 0 || input.mass_grams <= 0) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Caliber (mm) and mass (grams) must be positive values.",
+    };
+  }
+
+  try {
+    return await withTransaction(async (client) => {
+      const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+        "LEAD_ENGINEER",
+      ]);
+      if (!auth.ok) {
+        return { ok: false, code: "FORBIDDEN", error: auth.error };
+      }
+
+      const cRes = await client.query(
+        "SELECT * FROM contracts WHERE id = $1 LIMIT 1",
+        [input.contract_id]
+      );
+      if (cRes.rows.length === 0) {
+        return {
+          ok: false,
+          code: "NOT_FOUND",
+          error: "Target contract not found.",
+        };
+      }
+      const contract = mapContractRow(cRes.rows[0]);
+
+      if (contract.stage === "BID_SUBMITTED") {
+        return {
+          ok: false,
+          code: "STAGE_GATE_VIOLATION",
+          error: `Contract ${contract.contract_number} must be CONTRACT_AWARDED before engineering blueprints can be registered.`,
+        };
+      }
+      if (contract.stage === "ITAR_DISPATCHED") {
+        return {
+          ok: false,
+          code: "STAGE_GATE_VIOLATION",
+          error: `Contract ${contract.contract_number} is sealed at ITAR_DISPATCHED and cannot accept new blueprints.`,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const checksumSource =
+        input.file_hash_payload && input.file_hash_payload.length > 0
+          ? `${code}|${revision}|${input.file_hash_payload}`
+          : `${code}|${revision}|${title}|${input.caliber_mm}|${input.mass_grams}|${now}`;
+
+      const inserted = await client.query(
+        `INSERT INTO blueprints (
+           contract_id, blueprint_code, title, revision, cad_format,
+           caliber_mm, mass_grams, material_spec, authored_by,
+           verification_status, sha256_checksum, file_url, created_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'DRAFT',$10,$11,$12::timestamptz)
+         RETURNING *`,
+        [
+          contract.id,
+          code,
+          title,
+          revision,
+          input.cad_format,
+          input.caliber_mm,
+          input.mass_grams,
+          materialSpec,
+          auth.actor.id,
+          sha256Hex(checksumSource),
+          input.file_url,
+          now,
+        ]
+      );
+
+      const record = mapBlueprintRow(inserted.rows[0]);
+      const audit = await appendAuditLogTx(client, {
+        actor: auth.actor,
+        action: "BLUEPRINT_REGISTERED",
+        entity_table: "blueprints",
+        entity_id: record.id,
+        severity: "INFO",
+        details: `Registered classified blueprint ${record.blueprint_code} (${record.revision}) for ${contract.contract_number} [SHA256:${record.sha256_checksum.slice(0, 12)}].`,
+        ip_source: "SIPR-10.42.2.24",
+      });
+
+      return { ok: true, data: record, audit_id: audit.id };
+    });
+  } catch (err) {
+    if (isPgUniqueViolation(err)) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Blueprint ${code} (${revision}) is already registered for this contract.`,
+      };
+    }
+    throw err;
+  }
+}
+
+export async function saveBallisticSimulation(
+  actorBadgeId: string,
+  input: SaveSimulationInput
+): Promise<ServiceResult<BallisticSimulationRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "LEAD_ENGINEER",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const bpRes = await client.query(
+      "SELECT * FROM blueprints WHERE id = $1 FOR UPDATE",
+      [input.blueprint_id]
+    );
+    if (bpRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Selected blueprint not found.",
+      };
+    }
+    const blueprint = mapBlueprintRow(bpRes.rows[0]);
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 LIMIT 1",
+      [blueprint.contract_id]
+    );
+    const contract = cRes.rows[0] ? mapContractRow(cRes.rows[0]) : null;
+    if (contract?.stage === "ITAR_DISPATCHED") {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Contract ${contract.contract_number} is sealed at ITAR_DISPATCHED.`,
+      };
+    }
+
+    let cadAssetId = input.equipment_asset_id;
+    if (cadAssetId) {
+      const check = await client.query(
+        "SELECT id FROM equipment_assets WHERE id = $1 LIMIT 1",
+        [cadAssetId]
+      );
+      if (check.rows.length === 0) cadAssetId = undefined;
+    }
+    if (!cadAssetId) {
+      const fallback = await client.query(
+        "SELECT id FROM equipment_assets ORDER BY CASE WHEN asset_type = 'AIRGAPPED_CAD' THEN 0 ELSE 1 END, asset_code ASC LIMIT 1"
+      );
+      if (fallback.rows.length === 0) {
+        return {
+          ok: false,
+          code: "EQUIPMENT_UNAVAILABLE",
+          error: "No CAD simulation workstation asset registered.",
+        };
+      }
+      cadAssetId = String(fallback.rows[0].id);
+    }
+
+    const sim = computeBallisticSimulation({
+      muzzle_velocity_mps: input.muzzle_velocity_mps,
+      projectile_mass_g: input.projectile_mass_g,
+      launch_angle_deg: input.launch_angle_deg,
+      drag_coefficient: input.drag_coefficient,
+    });
+
+    const inserted = await client.query(
+      `INSERT INTO ballistic_simulations (
+         blueprint_id, equipment_asset_id, run_by,
+         muzzle_velocity_mps, projectile_mass_g, launch_angle_deg,
+         chamber_pressure_mpa, effective_range_m, apex_height_m,
+         muzzle_energy_j, drag_coefficient, structural_stress_factor,
+         passed_threshold, telemetry_points_json
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
+       RETURNING *`,
+      [
+        blueprint.id,
+        cadAssetId,
+        auth.actor.id,
+        input.muzzle_velocity_mps,
+        input.projectile_mass_g,
+        input.launch_angle_deg,
+        sim.chamber_pressure_mpa,
+        sim.effective_range_m,
+        sim.apex_height_m,
+        sim.muzzle_energy_j,
+        input.drag_coefficient,
+        sim.structural_stress_factor,
+        sim.passed_threshold,
+        JSON.stringify(sim.points),
+      ]
+    );
+
+    const record = mapSimulationRow(inserted.rows[0]);
+
+    if (blueprint.verification_status === "DRAFT") {
+      const nextStatus = sim.passed_threshold ? "VERIFIED" : "SIMULATING";
+      await client.query(
+        "UPDATE blueprints SET verification_status = $2 WHERE id = $1",
+        [blueprint.id, nextStatus]
+      );
+    } else if (sim.passed_threshold) {
+      await client.query(
+        "UPDATE blueprints SET verification_status = 'VERIFIED' WHERE id = $1",
+        [blueprint.id]
+      );
+    }
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: sim.passed_threshold
+        ? "BALLISTIC_SIM_PASSED"
+        : "BALLISTIC_SIM_FAILED",
+      entity_table: "ballistic_simulations",
+      entity_id: record.id,
+      severity: sim.passed_threshold ? "INFO" : "WARNING",
+      details: `Saved simulation ${record.id.slice(0, 8)} for ${blueprint.blueprint_code}: ${record.effective_range_m}m range, ${record.chamber_pressure_mpa} MPa, stress ${record.structural_stress_factor.toFixed(2)} (${sim.passed_threshold ? "PASS" : "FAIL"}).`,
+      ip_source: "SIPR-10.42.2.24",
+    });
+
+    return { ok: true, data: record, audit_id: audit.id };
+  });
+}
+
+export async function verifyDesignAndUnlockFabrication(
+  actorBadgeId: string,
+  contractId: string
+): Promise<ServiceResult<ContractRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "LEAD_ENGINEER",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 FOR UPDATE",
+      [contractId]
+    );
+    if (cRes.rows.length === 0) {
+      return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+    }
+    const contract = mapContractRow(cRes.rows[0]);
+
+    const gate = assertStageGateTransition(
+      contract,
+      "CONTRACT_AWARDED",
+      "DESIGN_VERIFIED"
+    );
+    if (!gate.ok) {
+      return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
+    }
+
+    const bpRes = await client.query(
+      "SELECT id FROM blueprints WHERE contract_id = $1",
+      [contract.id]
+    );
+    if (bpRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error:
+          "Design verification blocked: at least one classified blueprint must be registered first.",
+      };
+    }
+
+    const simRes = await client.query<{ id: string; blueprint_id: string }>(
+      `SELECT bs.id, bs.blueprint_id
+       FROM ballistic_simulations bs
+       INNER JOIN blueprints bp ON bp.id = bs.blueprint_id
+       WHERE bp.contract_id = $1 AND bs.passed_threshold = TRUE`,
+      [contract.id]
+    );
+    if (simRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error:
+          "Design verification blocked: at least one saved ballistic simulation with PASS threshold (stress <= 1.00) is required.",
+      };
+    }
+
+    const passingBlueprintIds = Array.from(
+      new Set(simRes.rows.map((r) => String(r.blueprint_id)))
+    );
+    await client.query(
+      "UPDATE blueprints SET verification_status = 'VERIFIED' WHERE id = ANY($1::uuid[])",
+      [passingBlueprintIds]
+    );
+
+    const updatedRes = await client.query(
+      "UPDATE contracts SET stage = 'DESIGN_VERIFIED', updated_at = NOW() WHERE id = $1 RETURNING *",
+      [contract.id]
+    );
+    const updated = mapContractRow(updatedRes.rows[0]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CONTRACT_DESIGN_VERIFIED",
+      entity_table: "contracts",
+      entity_id: updated.id,
+      severity: "INFO",
+      details: `Signed off BP2 Design Verification for ${updated.contract_number} (${bpRes.rows.length} blueprint(s), ${simRes.rows.length} passing sim(s)) — unlocked BP3 Manufacturing.`,
+      ip_source: "SIPR-10.42.2.24",
+    });
+
+    return { ok: true, data: updated, audit_id: audit.id };
+  });
+}
+
+// ----------------------------------------------------------------------------
+// BP3 — Defense ERP, Production Batches, BOM & Equipment (/manufacturing)
+// ----------------------------------------------------------------------------
+
+export async function getManufacturingModuleData(): Promise<ManufacturingModuleData> {
+  const [
+    contractsRes,
+    partnersRes,
+    blueprintsRes,
+    equipmentRes,
+    usersRes,
+    inventoryRes,
+    batchesRes,
+    bomRes,
+  ] = await Promise.all([
+    dbQuery("SELECT * FROM contracts ORDER BY created_at DESC"),
+    dbQuery("SELECT * FROM partners"),
+    dbQuery("SELECT * FROM blueprints ORDER BY created_at ASC"),
+    dbQuery("SELECT * FROM equipment_assets ORDER BY asset_code ASC"),
+    dbQuery("SELECT * FROM users"),
+    dbQuery("SELECT * FROM inventory_items ORDER BY sku ASC"),
+    dbQuery(
+      "SELECT * FROM production_batches ORDER BY started_at DESC NULLS LAST, batch_code DESC"
+    ),
+    dbQuery("SELECT * FROM batch_bom_usage ORDER BY deducted_at ASC"),
+  ]);
+
+  const contracts = contractsRes.rows.map(mapContractRow);
+  const partners = partnersRes.rows.map(mapPartnerRow);
+  const blueprints = blueprintsRes.rows.map(mapBlueprintRow);
+  const equipment = equipmentRes.rows.map(mapEquipmentRow);
+  const users = usersRes.rows.map(mapUserRow);
+  const inventory = inventoryRes.rows.map(mapInventoryRow);
+  const allBatches = batchesRes.rows.map(mapBatchRow);
+  const allBom = bomRes.rows.map(mapBatchBomRow);
+
+  const contractMap = new Map(contracts.map((c) => [c.id, c]));
+  const partnerMap = new Map(partners.map((p) => [p.id, p]));
+  const blueprintMap = new Map(blueprints.map((b) => [b.id, b]));
+  const equipmentMap = new Map(equipment.map((e) => [e.id, e]));
+  const userMap = new Map(users.map((u) => [u.id, u]));
+  const inventoryMap = new Map(inventory.map((i) => [i.id, i]));
+
+  const batches: ProductionBatchView[] = allBatches.map((batch) => {
+    const contract = contractMap.get(batch.contract_id);
+    const blueprint = blueprintMap.get(batch.blueprint_id);
+    const eq = equipmentMap.get(batch.equipment_asset_id);
+    const operator = userMap.get(batch.operator_id);
+    const bomAllocations: BatchBomAllocationView[] = allBom
+      .filter((u) => u.batch_id === batch.id)
+      .map((usage) => {
+        const item = inventoryMap.get(usage.inventory_item_id);
+        return {
+          usage,
+          item_name: item?.item_name ?? "Unknown Material",
+          sku: item?.sku ?? "N/A",
+          unit_of_measure: item?.unit_of_measure ?? "units",
+        };
+      });
+
+    return {
+      batch,
+      contract_number: contract?.contract_number ?? batch.contract_id,
+      contract_title: contract?.title ?? "Defense Contract",
+      contract_stage: contract?.stage ?? "DESIGN_VERIFIED",
+      blueprint_code: blueprint?.blueprint_code ?? batch.blueprint_id,
+      equipment_code: eq?.asset_code ?? batch.equipment_asset_id,
+      equipment_name: eq?.asset_name ?? "Plant Asset",
+      operator_name: operator?.full_name ?? "MFG Operator",
+      bom_allocations: bomAllocations,
+    };
+  });
+
+  const design_verified_contracts: ManufacturingContractSummary[] = contracts
+    .filter((c) => c.stage === "DESIGN_VERIFIED")
+    .map((contract) => {
+      const partner = partnerMap.get(contract.partner_id);
+      if (!partner) {
+        throw new Error(`Missing partner ${contract.partner_id}`);
+      }
+      const contractBatches = allBatches.filter(
+        (b) => b.contract_id === contract.id
+      );
+      const completedCount = contractBatches.filter(
+        (b) => b.status === "COMPLETED"
+      ).length;
+      const inProgressCount = contractBatches.filter(
+        (b) => b.status === "IN_PROGRESS"
+      ).length;
+      const queuedCount = contractBatches.filter(
+        (b) => b.status === "QUEUED"
+      ).length;
+      const contractBlueprints = blueprints.filter(
+        (b) => b.contract_id === contract.id
+      );
+
+      return {
+        contract,
+        partner,
+        verified_blueprints: contractBlueprints,
+        completed_batches_count: completedCount,
+        in_progress_batches_count: inProgressCount,
+        queued_batches_count: queuedCount,
+        can_mark_fabricated: completedCount >= 1 && inProgressCount === 0,
+      };
+    });
+
+  return {
+    batches,
+    design_verified_contracts,
+    inventory,
+    equipment,
+  };
+}
+
+export async function launchProductionBatch(
+  actorBadgeId: string,
+  input: LaunchBatchInput
+): Promise<ServiceResult<ProductionBatchRecord>> {
+  if (!Number.isFinite(input.target_quantity) || input.target_quantity <= 0) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Target batch quantity must be greater than zero.",
+    };
+  }
+
+  const validAllocations = input.bom_allocations.filter(
+    (a) => a.inventory_item_id && a.quantity_allocated > 0
+  );
+  if (validAllocations.length === 0) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error:
+        "Allocate at least one Ordnance BOM material item before launching a batch.",
+    };
+  }
+
+  const requestedByItem = new Map<string, number>();
+  for (const alloc of validAllocations) {
+    requestedByItem.set(
+      alloc.inventory_item_id,
+      (requestedByItem.get(alloc.inventory_item_id) ?? 0) +
+        alloc.quantity_allocated
+    );
+  }
+  const sortedItemIds = Array.from(requestedByItem.keys()).sort();
+
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 LIMIT 1",
+      [input.contract_id]
+    );
+    if (cRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Selected contract not found.",
+      };
+    }
+    const contract = mapContractRow(cRes.rows[0]);
+    if (contract.stage !== "DESIGN_VERIFIED") {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Production batches can only be launched for DESIGN_VERIFIED contracts (${contract.contract_number} is at ${contract.stage}).`,
+      };
+    }
+
+    const bpRes = await client.query(
+      "SELECT * FROM blueprints WHERE id = $1 AND contract_id = $2 LIMIT 1",
+      [input.blueprint_id, contract.id]
+    );
+    if (bpRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: "Selected blueprint does not belong to the chosen contract.",
+      };
+    }
+    const blueprint = mapBlueprintRow(bpRes.rows[0]);
+
+    const eqRes = await client.query(
+      "SELECT * FROM equipment_assets WHERE id = $1 FOR UPDATE",
+      [input.equipment_asset_id]
+    );
+    if (eqRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Selected manufacturing equipment asset not found.",
+      };
+    }
+    const asset = mapEquipmentRow(eqRes.rows[0]);
+    if (asset.status !== "ONLINE") {
+      return {
+        ok: false,
+        code: "EQUIPMENT_UNAVAILABLE",
+        error: `Equipment ${asset.asset_code} is currently ${asset.status}. Select an ONLINE asset.`,
+      };
+    }
+
+    // Lock all requested BOM rows in deterministic ID order (FOR UPDATE)
+    const invRes = await client.query(
+      "SELECT * FROM inventory_items WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE",
+      [sortedItemIds]
+    );
+    const invMap = new Map(
+      invRes.rows.map(mapInventoryRow).map((i) => [i.id, i])
+    );
+
+    for (const itemId of sortedItemIds) {
+      const requestedQty = requestedByItem.get(itemId)!;
+      const inv = invMap.get(itemId);
+      if (!inv) {
+        return {
+          ok: false,
+          code: "NOT_FOUND",
+          error: `Inventory item "${itemId}" not found.`,
+        };
+      }
+      if (requestedQty > inv.quantity_on_hand) {
+        return {
+          ok: false,
+          code: "INSUFFICIENT_STOCK",
+          error: `Insufficient BOM stock for ${inv.item_name} (${inv.sku}): requested ${requestedQty} ${inv.unit_of_measure}, only ${inv.quantity_on_hand} ${inv.unit_of_measure} on hand. Transaction aborted (CHECK quantity_on_hand >= 0).`,
+        };
+      }
+    }
+
+    const cntRes = await client.query<{ cnt: number }>(
+      "SELECT COUNT(*)::int AS cnt FROM production_batches"
+    );
+    const batchNum = String(Number(cntRes.rows[0]?.cnt ?? 0) + 1).padStart(
+      3,
+      "0"
+    );
+    const contractSuffix = contract.contract_number.slice(-4);
+    const batchCode = `LOT-2026-${contractSuffix}-${batchNum}`;
+
+    const insertedBatch = await client.query(
+      `INSERT INTO production_batches (
+         batch_code, contract_id, blueprint_id, equipment_asset_id, operator_id,
+         target_quantity, completed_quantity, defect_count, status,
+         scada_spindle_rpm, scada_temp_c, started_at
+       ) VALUES ($1,$2,$3,$4,$5,$6,0,0,'IN_PROGRESS',13650,51.4,NOW())
+       RETURNING *`,
+      [
+        batchCode,
+        contract.id,
+        blueprint.id,
+        asset.id,
+        auth.actor.id,
+        Math.round(input.target_quantity),
+      ]
+    );
+    const batchRecord = mapBatchRow(insertedBatch.rows[0]);
+
+    const newlyLowItems: InventoryItemRecord[] = [];
+    for (const itemId of sortedItemIds) {
+      const requestedQty = requestedByItem.get(itemId)!;
+      const inv = invMap.get(itemId)!;
+      const wasAbove = inv.quantity_on_hand > inv.reorder_level;
+      const nextQty =
+        Math.round((inv.quantity_on_hand - requestedQty) * 1000) / 1000;
+
+      const updatedInvRes = await client.query(
+        "UPDATE inventory_items SET quantity_on_hand = $2, updated_at = NOW() WHERE id = $1 RETURNING *",
+        [inv.id, nextQty]
+      );
+      const updatedInv = mapInventoryRow(updatedInvRes.rows[0]);
+      if (wasAbove && updatedInv.quantity_on_hand <= updatedInv.reorder_level) {
+        newlyLowItems.push(updatedInv);
+      }
+
+      await client.query(
+        `INSERT INTO batch_bom_usage (
+           batch_id, inventory_item_id, quantity_allocated, quantity_consumed
+         ) VALUES ($1,$2,$3,0)`,
+        [batchRecord.id, inv.id, requestedQty]
+      );
+    }
+
+    await client.query(
+      "UPDATE equipment_assets SET status = 'BUSY', utilization_pct = 85 WHERE id = $1",
+      [asset.id]
+    );
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CNC_BATCH_LAUNCHED",
+      entity_table: "production_batches",
+      entity_id: batchRecord.id,
+      severity: "INFO",
+      details: `Launched ${batchRecord.batch_code} (${batchRecord.target_quantity} units for ${contract.contract_number}) on ${asset.asset_code} with ${sortedItemIds.length} BOM deduction(s).`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    for (const low of newlyLowItems) {
+      await appendAuditLogTx(client, {
+        actor: auth.actor,
+        action: "INVENTORY_LOW_STOCK_ALERT",
+        entity_table: "inventory_items",
+        entity_id: low.id,
+        severity: "WARNING",
+        details: `${low.item_name} dropped to ${low.quantity_on_hand} ${low.unit_of_measure} (reorder threshold: ${low.reorder_level} ${low.unit_of_measure}).`,
+        ip_source: "SCADA-172.16.4.8",
+      });
+    }
+
+    return { ok: true, data: batchRecord, audit_id: audit.id };
+  });
+}
+
+export async function advanceBatchMachining(
+  actorBadgeId: string,
+  batchId: string
+): Promise<ServiceResult<ProductionBatchRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const bRes = await client.query(
+      "SELECT * FROM production_batches WHERE id = $1 FOR UPDATE",
+      [batchId]
+    );
+    if (bRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Production batch not found.",
+      };
+    }
+    const batch = mapBatchRow(bRes.rows[0]);
+    if (batch.status !== "IN_PROGRESS") {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Only IN_PROGRESS batches can advance machining (current status: ${batch.status}).`,
+      };
+    }
+
+    const increment = Math.max(1, Math.ceil(batch.target_quantity * 0.25));
+    const nextCompleted = Math.min(
+      batch.target_quantity,
+      batch.completed_quantity + increment
+    );
+    const nextRpm = 13800 + (nextCompleted % 600);
+    const progressRatio = nextCompleted / batch.target_quantity;
+    const nextTemp = Math.round((50.5 + progressRatio * 7.2) * 10) / 10;
+
+    const updatedRes = await client.query(
+      `UPDATE production_batches
+       SET completed_quantity = $2, scada_spindle_rpm = $3, scada_temp_c = $4
+       WHERE id = $1
+       RETURNING *`,
+      [batch.id, nextCompleted, nextRpm, nextTemp]
+    );
+    const updated = mapBatchRow(updatedRes.rows[0]);
+
+    await client.query(
+      `UPDATE batch_bom_usage
+       SET quantity_consumed = ROUND(quantity_allocated * $2::numeric)
+       WHERE batch_id = $1`,
+      [batch.id, progressRatio]
+    );
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CNC_BATCH_PROGRESS",
+      entity_table: "production_batches",
+      entity_id: updated.id,
+      severity: "INFO",
+      details: `Advanced ${updated.batch_code} machining to ${updated.completed_quantity}/${updated.target_quantity} units (${Math.round(progressRatio * 100)}%).`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: updated, audit_id: audit.id };
+  });
+}
+
+export async function logBatchDefect(
+  actorBadgeId: string,
+  batchId: string
+): Promise<ServiceResult<ProductionBatchRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const bRes = await client.query(
+      "SELECT * FROM production_batches WHERE id = $1 FOR UPDATE",
+      [batchId]
+    );
+    if (bRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Production batch not found.",
+      };
+    }
+    const batch = mapBatchRow(bRes.rows[0]);
+    if (batch.status === "COMPLETED") {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: "Cannot log machining defects on an already completed batch.",
+      };
+    }
+
+    const updatedRes = await client.query(
+      "UPDATE production_batches SET defect_count = defect_count + 1 WHERE id = $1 RETURNING *",
+      [batch.id]
+    );
+    const updated = mapBatchRow(updatedRes.rows[0]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CNC_BATCH_DEFECT_LOGGED",
+      entity_table: "production_batches",
+      entity_id: updated.id,
+      severity: "WARNING",
+      details: `Logged dimensional tolerance defect #${updated.defect_count} on ${updated.batch_code}.`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: updated, audit_id: audit.id };
+  });
+}
+
+export async function setBatchStatus(
+  actorBadgeId: string,
+  batchId: string,
+  nextStatus: Extract<ProductionBatchStatus, "IN_PROGRESS" | "HALTED">
+): Promise<ServiceResult<ProductionBatchRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const bRes = await client.query(
+      "SELECT * FROM production_batches WHERE id = $1 FOR UPDATE",
+      [batchId]
+    );
+    if (bRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Production batch not found.",
+      };
+    }
+    const batch = mapBatchRow(bRes.rows[0]);
+    if (batch.status === "COMPLETED") {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: "Completed batches cannot be reopened.",
+      };
+    }
+
+    const eqRes = await client.query(
+      "SELECT * FROM equipment_assets WHERE id = $1 FOR UPDATE",
+      [batch.equipment_asset_id]
+    );
+    const asset = eqRes.rows[0] ? mapEquipmentRow(eqRes.rows[0]) : null;
+
+    let updated: ProductionBatchRecord;
+    if (nextStatus === "IN_PROGRESS") {
+      if (asset && asset.status !== "ONLINE" && batch.status !== "IN_PROGRESS") {
+        return {
+          ok: false,
+          code: "EQUIPMENT_UNAVAILABLE",
+          error: `Assigned asset ${asset.asset_code} is currently ${asset.status}. Free it or clear maintenance before starting ${batch.batch_code}.`,
+        };
+      }
+      const res = await client.query(
+        `UPDATE production_batches
+         SET status = 'IN_PROGRESS',
+             started_at = COALESCE(started_at, NOW()),
+             scada_spindle_rpm = COALESCE(scada_spindle_rpm, 13400),
+             scada_temp_c = COALESCE(scada_temp_c, 50.8)
+         WHERE id = $1
+         RETURNING *`,
+        [batch.id]
+      );
+      updated = mapBatchRow(res.rows[0]);
+    } else {
+      const res = await client.query(
+        `UPDATE production_batches
+         SET status = 'HALTED', scada_spindle_rpm = 0, scada_temp_c = 28.4
+         WHERE id = $1
+         RETURNING *`,
+        [batch.id]
+      );
+      updated = mapBatchRow(res.rows[0]);
+    }
+
+    await syncEquipmentUtilizationTx(client, batch.equipment_asset_id);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action:
+        nextStatus === "HALTED" ? "CNC_BATCH_HALTED" : "CNC_BATCH_RESUMED",
+      entity_table: "production_batches",
+      entity_id: updated.id,
+      severity: nextStatus === "HALTED" ? "WARNING" : "INFO",
+      details: `${nextStatus === "HALTED" ? "Halted" : "Started/Resumed"} batch ${updated.batch_code} on ${asset?.asset_code ?? batch.equipment_asset_id}.`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: updated, audit_id: audit.id };
+  });
+}
+
+export async function completeProductionBatch(
+  actorBadgeId: string,
+  batchId: string
+): Promise<ServiceResult<ProductionBatchRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const bRes = await client.query(
+      "SELECT * FROM production_batches WHERE id = $1 FOR UPDATE",
+      [batchId]
+    );
+    if (bRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Production batch not found.",
+      };
+    }
+    const batch = mapBatchRow(bRes.rows[0]);
+    if (batch.status === "COMPLETED") {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Batch ${batch.batch_code} is already marked COMPLETED.`,
+      };
+    }
+
+    const updatedRes = await client.query(
+      `UPDATE production_batches
+       SET status = 'COMPLETED',
+           completed_quantity = target_quantity,
+           scada_spindle_rpm = NULL,
+           scada_temp_c = NULL,
+           started_at = COALESCE(started_at, NOW()),
+           completed_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [batch.id]
+    );
+    const updated = mapBatchRow(updatedRes.rows[0]);
+
+    await client.query(
+      "UPDATE batch_bom_usage SET quantity_consumed = quantity_allocated WHERE batch_id = $1",
+      [batch.id]
+    );
+
+    await syncEquipmentUtilizationTx(client, batch.equipment_asset_id);
+
+    const eqRes = await client.query(
+      "SELECT asset_code FROM equipment_assets WHERE id = $1 LIMIT 1",
+      [batch.equipment_asset_id]
+    );
+    const assetCode = eqRes.rows[0]?.asset_code ?? batch.equipment_asset_id;
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CNC_BATCH_COMPLETED",
+      entity_table: "production_batches",
+      entity_id: updated.id,
+      severity: "INFO",
+      details: `Completed batch ${updated.batch_code} (${updated.completed_quantity}/${updated.target_quantity} units, ${updated.defect_count} defects); released ${assetCode} to ONLINE.`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: updated, audit_id: audit.id };
+  });
+}
+
+export async function markContractFabricated(
+  actorBadgeId: string,
+  contractId: string
+): Promise<ServiceResult<ContractRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 FOR UPDATE",
+      [contractId]
+    );
+    if (cRes.rows.length === 0) {
+      return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+    }
+    const contract = mapContractRow(cRes.rows[0]);
+
+    const gate = assertStageGateTransition(
+      contract,
+      "DESIGN_VERIFIED",
+      "FABRICATED"
+    );
+    if (!gate.ok) {
+      return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
+    }
+
+    const countsRes = await client.query<{
+      completed_cnt: number;
+      in_progress_cnt: number;
+    }>(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'COMPLETED')::int AS completed_cnt,
+         COUNT(*) FILTER (WHERE status = 'IN_PROGRESS')::int AS in_progress_cnt
+       FROM production_batches
+       WHERE contract_id = $1`,
+      [contract.id]
+    );
+    const completedCount = Number(countsRes.rows[0]?.completed_cnt ?? 0);
+    const inProgressCount = Number(countsRes.rows[0]?.in_progress_cnt ?? 0);
+
+    if (completedCount === 0) {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Cannot mark ${contract.contract_number} fabricated: complete at least one CNC production batch first.`,
+      };
+    }
+    if (inProgressCount > 0) {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Cannot mark ${contract.contract_number} fabricated while ${inProgressCount} CNC batch(es) are still IN_PROGRESS.`,
+      };
+    }
+
+    const updatedRes = await client.query(
+      "UPDATE contracts SET stage = 'FABRICATED', updated_at = NOW() WHERE id = $1 RETURNING *",
+      [contract.id]
+    );
+    const updated = mapContractRow(updatedRes.rows[0]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CONTRACT_FABRICATED",
+      entity_table: "contracts",
+      entity_id: updated.id,
+      severity: "INFO",
+      details: `Advanced ${updated.contract_number} to FABRICATED (${completedCount} completed lot(s)) — unlocked BP4 Live-Fire AS9100 QA.`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: updated, audit_id: audit.id };
+  });
+}
+
+export async function restockInventoryItem(
+  actorBadgeId: string,
+  input: RestockMaterialInput
+): Promise<ServiceResult<InventoryItemRecord>> {
+  if (!Number.isFinite(input.add_quantity) || input.add_quantity <= 0) {
+    return {
+      ok: false,
+      code: "VALIDATION_ERROR",
+      error: "Restock quantity must be a positive number.",
+    };
+  }
+
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const invRes = await client.query(
+      "SELECT * FROM inventory_items WHERE id = $1 FOR UPDATE",
+      [input.inventory_item_id]
+    );
+    if (invRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Inventory item not found.",
+      };
+    }
+    const existing = mapInventoryRow(invRes.rows[0]);
+    const nextQty =
+      Math.round((existing.quantity_on_hand + input.add_quantity) * 1000) /
+      1000;
+    const nextLot = input.lot_number?.trim()
+      ? input.lot_number.trim().toUpperCase()
+      : existing.lot_number;
+
+    const updatedRes = await client.query(
+      "UPDATE inventory_items SET quantity_on_hand = $2, lot_number = $3, updated_at = NOW() WHERE id = $1 RETURNING *",
+      [existing.id, nextQty, nextLot]
+    );
+    const item = mapInventoryRow(updatedRes.rows[0]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "INVENTORY_RESTOCKED",
+      entity_table: "inventory_items",
+      entity_id: item.id,
+      severity: "INFO",
+      details: `Replenished ${item.item_name} (${item.sku}) by +${input.add_quantity} ${item.unit_of_measure} → new balance ${item.quantity_on_hand} ${item.unit_of_measure} (Lot ${item.lot_number}).`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: item, audit_id: audit.id };
+  });
+}
+
+export async function toggleEquipmentMaintenance(
+  actorBadgeId: string,
+  assetId: string
+): Promise<ServiceResult<EquipmentAssetRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const eqRes = await client.query(
+      "SELECT * FROM equipment_assets WHERE id = $1 FOR UPDATE",
+      [assetId]
+    );
+    if (eqRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Equipment asset not found.",
+      };
+    }
+    const existing = mapEquipmentRow(eqRes.rows[0]);
+    if (existing.status === "BUSY") {
+      return {
+        ok: false,
+        code: "EQUIPMENT_UNAVAILABLE",
+        error: `Cannot toggle maintenance on ${existing.asset_code} while BUSY on an active CNC batch. Halt or complete the batch first.`,
+      };
+    }
+
+    const nextStatus =
+      existing.status === "MAINTENANCE" ? "ONLINE" : "MAINTENANCE";
+    const nextUtil =
+      nextStatus === "MAINTENANCE"
+        ? 0
+        : existing.asset_type === "CNC_MILL"
+          ? 15
+          : 22;
+
+    const updatedRes = await client.query(
+      "UPDATE equipment_assets SET status = $2, utilization_pct = $3 WHERE id = $1 RETURNING *",
+      [existing.id, nextStatus, nextUtil]
+    );
+    const asset = mapEquipmentRow(updatedRes.rows[0]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action:
+        asset.status === "MAINTENANCE"
+          ? "EQUIPMENT_MAINTENANCE_START"
+          : "EQUIPMENT_RETURNED_ONLINE",
+      entity_table: "equipment_assets",
+      entity_id: asset.id,
+      severity: asset.status === "MAINTENANCE" ? "WARNING" : "INFO",
+      details: `Set ${asset.asset_code} (${asset.asset_name}) status to ${asset.status}.`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: asset, audit_id: audit.id };
+  });
+}
+
+export async function logEquipmentCalibration(
+  actorBadgeId: string,
+  assetId: string
+): Promise<ServiceResult<EquipmentAssetRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "MFG_TECH",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const eqRes = await client.query(
+      "SELECT * FROM equipment_assets WHERE id = $1 FOR UPDATE",
+      [assetId]
+    );
+    if (eqRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "Equipment asset not found.",
+      };
+    }
+
+    const updatedRes = await client.query(
+      `UPDATE equipment_assets
+       SET last_calibration_at = NOW(),
+           next_maintenance_at = NOW() + INTERVAL '60 days'
+       WHERE id = $1
+       RETURNING *`,
+      [assetId]
+    );
+    const asset = mapEquipmentRow(updatedRes.rows[0]);
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "EQUIPMENT_CALIBRATED",
+      entity_table: "equipment_assets",
+      entity_id: asset.id,
+      severity: "INFO",
+      details: `Logged AS9100 precision calibration verification for ${asset.asset_code} (${asset.firmware_version}).`,
+      ip_source: "SCADA-172.16.4.8",
+    });
+
+    return { ok: true, data: asset, audit_id: audit.id };
+  });
+}
+
+// ----------------------------------------------------------------------------
+// BP4 — Live-Fire Ballistic Telemetry & AS9100 QA Certification (/qa-testing)
+// ----------------------------------------------------------------------------
+
+export async function getQaTestingModuleData(): Promise<QaTestingModuleData> {
+  const [
+    contractsRes,
+    partnersRes,
+    batchesRes,
+    equipmentRes,
+    usersRes,
+    testsRes,
+  ] = await Promise.all([
+    dbQuery("SELECT * FROM contracts ORDER BY created_at DESC"),
+    dbQuery("SELECT * FROM partners"),
+    dbQuery(
+      "SELECT * FROM production_batches ORDER BY completed_at DESC NULLS LAST, batch_code DESC"
+    ),
+    dbQuery("SELECT * FROM equipment_assets"),
+    dbQuery("SELECT * FROM users"),
+    dbQuery("SELECT * FROM live_fire_tests ORDER BY tested_at DESC"),
+  ]);
+
+  const qaEligibleStages = new Set<ContractStage>([
+    "FABRICATED",
+    "AS9100_CERTIFIED",
+    "ITAR_DISPATCHED",
+  ]);
+  const allContracts = contractsRes.rows.map(mapContractRow);
+  const eligibleContractsRaw = allContracts.filter((c) =>
+    qaEligibleStages.has(c.stage)
+  );
+
+  const partnerMap = new Map(
+    partnersRes.rows.map(mapPartnerRow).map((p) => [p.id, p])
+  );
+  const contractMap = new Map(allContracts.map((c) => [c.id, c]));
+  const batches = batchesRes.rows.map(mapBatchRow);
+  const batchMap = new Map(batches.map((b) => [b.id, b]));
+  const equipment = equipmentRes.rows.map(mapEquipmentRow);
+  const equipmentMap = new Map(equipment.map((e) => [e.id, e]));
+  const userMap = new Map(
+    usersRes.rows.map(mapUserRow).map((u) => [u.id, u])
+  );
+  const allTestsDesc = testsRes.rows.map(mapLiveFireRow);
+
+  const eligible_contracts: QaContractOption[] = eligibleContractsRaw.map(
+    (contract) => {
+      const partner = partnerMap.get(contract.partner_id);
+      if (!partner) {
+        throw new Error(`Missing partner ${contract.partner_id}`);
+      }
+      const completedBatch =
+        batches.find(
+          (b) => b.contract_id === contract.id && b.status === "COMPLETED"
+        ) ??
+        batches.find((b) => b.contract_id === contract.id) ??
+        null;
+
+      const contractTests = allTestsDesc.filter(
+        (t) => t.contract_id === contract.id
+      );
+      const passed = contractTests.filter((t) => t.as9100_pass);
+      const failed = contractTests.filter((t) => !t.as9100_pass);
+      const latestPass = passed[0] ?? null;
+
+      return {
+        contract,
+        partner,
+        completed_batch: completedBatch,
+        passed_tests_count: passed.length,
+        failed_tests_count: failed.length,
+        latest_certificate_number: latestPass?.certificate_number ?? null,
+        can_certify_as9100:
+          contract.stage === "FABRICATED" && passed.length >= 1,
+      };
+    }
+  );
+
+  const tests: LiveFireTestView[] = allTestsDesc.map((test) => {
+    const contract = contractMap.get(test.contract_id);
+    const partner = contract ? partnerMap.get(contract.partner_id) : null;
+    const batch = batchMap.get(test.batch_id);
+    const rig = equipmentMap.get(test.rig_asset_id);
+    const inspector = userMap.get(test.inspector_id);
+    return {
+      test,
+      contract_number: contract?.contract_number ?? test.contract_id,
+      contract_title: contract?.title ?? "Defense Contract",
+      partner_name: partner?.organization_name ?? "Defense Partner",
+      batch_code: batch?.batch_code ?? test.batch_id,
+      rig_code: rig?.asset_code ?? "RIG-BAL-01",
+      inspector_name: inspector?.full_name ?? "QA Inspector",
+      inspector_badge_id: inspector?.badge_id ?? "CAC-QA-004",
+    };
+  });
+
+  const rig =
+    equipment.find((e) => e.asset_type === "BALLISTIC_RIG") ?? null;
+
+  return {
+    eligible_contracts,
+    tests,
+    rig_asset: rig,
+  };
+}
+
+export async function runLiveFireTelemetryCapture(
+  actorBadgeId: string,
+  input: RunLiveFireCaptureInput
+): Promise<ServiceResult<LiveFireTestRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "QA_INSPECTOR",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 LIMIT 1",
+      [input.contract_id]
+    );
+    if (cRes.rows.length === 0) {
+      return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+    }
+    const contract = mapContractRow(cRes.rows[0]);
+
+    if (contract.stage === "ITAR_DISPATCHED") {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Contract ${contract.contract_number} is sealed at ITAR_DISPATCHED and cannot accept new live-fire tests.`,
+      };
+    }
+    if (
+      contract.stage !== "FABRICATED" &&
+      contract.stage !== "AS9100_CERTIFIED"
+    ) {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `Live-fire QA requires a FABRICATED lot (${contract.contract_number} is at ${contract.stage}).`,
+      };
+    }
+
+    const bRes = await client.query(
+      "SELECT * FROM production_batches WHERE id = $1 AND contract_id = $2 LIMIT 1",
+      [input.batch_id, contract.id]
+    );
+    if (bRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error:
+          "Linked completed production batch not found for this contract.",
+      };
+    }
+    const batch = mapBatchRow(bRes.rows[0]);
+
+    const rigRes = await client.query(
+      "SELECT * FROM equipment_assets WHERE asset_type = 'BALLISTIC_RIG' LIMIT 1 FOR UPDATE"
+    );
+    const rig = rigRes.rows[0] ? mapEquipmentRow(rigRes.rows[0]) : null;
+    if (!rig || rig.status === "MAINTENANCE" || rig.status === "OFFLINE") {
+      return {
+        ok: false,
+        code: "EQUIPMENT_UNAVAILABLE",
+        error:
+          "RIG-BAL-01 firing chamber telemetry rig is offline or in maintenance.",
+      };
+    }
+
+    const rounds = Math.min(100, Math.max(1, Math.round(input.rounds_fired)));
+    const simRes = await client.query<{ muzzle_velocity_mps: number }>(
+      `SELECT bs.muzzle_velocity_mps
+       FROM ballistic_simulations bs
+       INNER JOIN blueprints bp ON bp.id = bs.blueprint_id
+       WHERE bp.contract_id = $1
+       ORDER BY bs.simulated_at DESC
+       LIMIT 1`,
+      [contract.id]
+    );
+    const simVel = simRes.rows[0]?.muzzle_velocity_mps;
+
+    const cntRes = await client.query<{ cnt: number }>(
+      "SELECT COUNT(*)::int AS cnt FROM live_fire_tests"
+    );
+    const nextSeq = Number(cntRes.rows[0]?.cnt ?? 0) + 1;
+
+    const generated = generateLiveFireTelemetry({
+      rounds_fired: rounds,
+      inject_fault: input.inject_fault,
+      seed_offset: nextSeq - 1 + rounds,
+      target_velocity_mps: simVel
+        ? Math.min(1650, Math.max(820, Number(simVel)))
+        : 930,
+    });
+
+    const suffix = contract.contract_number.slice(-4);
+    const testCode = `LFT-2026-${suffix}-${String(nextSeq).padStart(2, "0")}`;
+    const certNumber = generated.as9100_pass
+      ? `AS9100-2026-${String(4000 + nextSeq * 17).slice(-4)}`
+      : null;
+
+    const defaultNotes = generated.as9100_pass
+      ? `Nominal RIG-BAL-01 live-fire series (${rounds} rounds). All AS9100D pressure, velocity, and dispersion tolerances satisfied.`
+      : `FAULT DETECTED: ${generated.failure_reasons.join("; ")}. Lot quarantined pending engineering disposition.`;
+
+    const inserted = await client.query(
+      `INSERT INTO live_fire_tests (
+         test_code, contract_id, batch_id, rig_asset_id, inspector_id,
+         rounds_fired, mean_velocity_mps, peak_pressure_mpa, dispersion_moa,
+         as9100_pass, certificate_number, telemetry_series_json, notes
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)
+       RETURNING *`,
+      [
+        testCode,
+        contract.id,
+        batch.id,
+        rig.id,
+        auth.actor.id,
+        rounds,
+        generated.mean_velocity_mps,
+        generated.peak_pressure_mpa,
+        generated.dispersion_moa,
+        generated.as9100_pass,
+        certNumber,
+        JSON.stringify(generated.telemetry_series_json),
+        input.notes?.trim() ? input.notes.trim() : defaultNotes,
+      ]
+    );
+    const record = mapLiveFireRow(inserted.rows[0]);
+
+    const nextRigUtil = Math.min(82, Math.max(42, 48 + (nextSeq % 4) * 8));
+    await client.query(
+      "UPDATE equipment_assets SET utilization_pct = $2 WHERE id = $1",
+      [rig.id, nextRigUtil]
+    );
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: generated.as9100_pass
+        ? "LIVE_FIRE_AS9100_PASS"
+        : "LIVE_FIRE_AS9100_FAIL",
+      entity_table: "live_fire_tests",
+      entity_id: record.id,
+      severity: generated.as9100_pass ? "INFO" : "CRITICAL",
+      details: generated.as9100_pass
+        ? `Captured ${record.test_code} (${rounds} rds, ${record.peak_pressure_mpa} MPa, ${record.dispersion_moa} MOA) — Issued ${certNumber}.`
+        : `Captured ${record.test_code} FAILED AS9100 (${record.peak_pressure_mpa} MPa, ${record.dispersion_moa} MOA) — Dispatch blocked.`,
+      ip_source: "RANGE-10.42.5.30",
+    });
+
+    return { ok: true, data: record, audit_id: audit.id };
+  });
+}
+
+export async function certifyAs9100AndUnlockItar(
+  actorBadgeId: string,
+  contractId: string
+): Promise<ServiceResult<ContractRecord>> {
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "QA_INSPECTOR",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
+
+    const cRes = await client.query(
+      "SELECT * FROM contracts WHERE id = $1 FOR UPDATE",
+      [contractId]
+    );
+    if (cRes.rows.length === 0) {
+      return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+    }
+    const contract = mapContractRow(cRes.rows[0]);
+
+    const gate = assertStageGateTransition(
+      contract,
+      "FABRICATED",
+      "AS9100_CERTIFIED"
+    );
+    if (!gate.ok) {
+      return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
+    }
+
+    const passRes = await client.query(
+      `SELECT * FROM live_fire_tests
+       WHERE contract_id = $1 AND as9100_pass = TRUE
+       ORDER BY tested_at DESC
+       LIMIT 1`,
+      [contract.id]
+    );
+    if (passRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "STAGE_GATE_VIOLATION",
+        error: `AS9100 certification blocked for ${contract.contract_number}: at least one passing live-fire telemetry capture is required.`,
+      };
+    }
+    const latestPass = mapLiveFireRow(passRes.rows[0]);
+
+    const pRes = await client.query(
+      "SELECT * FROM partners WHERE id = $1 LIMIT 1",
+      [contract.partner_id]
+    );
+    const partner = pRes.rows[0] ? mapPartnerRow(pRes.rows[0]) : null;
+    const nextClearanceStatus = partner?.itar_verified
+      ? "PENDING_REVIEW"
+      : "HOLD_UNVERIFIED_PARTNER";
+
+    const updatedContractRes = await client.query(
+      "UPDATE contracts SET stage = 'AS9100_CERTIFIED', updated_at = NOW() WHERE id = $1 RETURNING *",
+      [contract.id]
+    );
+    const updatedContract = mapContractRow(updatedContractRes.rows[0]);
+
+    const existingDispRes = await client.query(
+      "SELECT * FROM itar_dispatches WHERE contract_id = $1 FOR UPDATE",
+      [contract.id]
+    );
+    if (existingDispRes.rows.length > 0) {
+      const existingDisp = mapItarDispatchRow(existingDispRes.rows[0]);
+      if (existingDisp.clearance_status !== "DISPATCHED") {
+        await client.query(
+          "UPDATE itar_dispatches SET batch_id = $2, clearance_status = $3 WHERE id = $1",
+          [existingDisp.id, latestPass.batch_id, nextClearanceStatus]
+        );
+      }
+    } else {
+      const officerRes = await client.query(
+        "SELECT id FROM users WHERE role = 'ITAR_OFFICER' AND is_active = TRUE LIMIT 1"
+      );
+      const officerId = String(officerRes.rows[0]?.id ?? auth.actor.id);
+      const dispatchCode = `ITAR-2026-${contract.contract_number.slice(-4)}`;
+      await client.query(
+        `INSERT INTO itar_dispatches (
+           dispatch_code, contract_id, batch_id, partner_id, officer_id,
+           clearance_status
+         ) VALUES ($1,$2,$3,$4,$5,$6)`,
+        [
+          dispatchCode,
+          contract.id,
+          latestPass.batch_id,
+          contract.partner_id,
+          officerId,
+          nextClearanceStatus,
+        ]
+      );
+    }
+
+    const audit = await appendAuditLogTx(client, {
+      actor: auth.actor,
+      action: "CONTRACT_AS9100_CERTIFIED",
+      entity_table: "contracts",
+      entity_id: updatedContract.id,
+      severity: "INFO",
+      details: `Certified ${updatedContract.contract_number} under ${latestPass.certificate_number ?? "AS9100"} — unlocked BP5 ITAR Compliance Gateway.`,
+      ip_source: "RANGE-10.42.5.30",
+    });
+
+    return { ok: true, data: updatedContract, audit_id: audit.id };
+  });
+}
+
+// ----------------------------------------------------------------------------
+// BP5 — ITAR Export Clearance & Cryptographic Audit Ledger (/itar-compliance)
+// ----------------------------------------------------------------------------
+
 export async function verifyAuditChain(): Promise<AuditChainVerificationResult> {
   return computeAuditChainVerificationInternal();
 }
 
 export async function getItarComplianceModuleData(): Promise<ItarComplianceModuleData> {
-  const db = getMockDb();
-  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
-  const batchMap = new Map(db.production_batches.map((b) => [b.id, b]));
-  const userMap = new Map(db.users.map((u) => [u.id, u]));
+  const [
+    contractsRes,
+    partnersRes,
+    dispatchesRes,
+    testsRes,
+    batchesRes,
+    usersRes,
+    auditsRes,
+    hsmRes,
+    backupRes,
+  ] = await Promise.all([
+    dbQuery("SELECT * FROM contracts ORDER BY created_at DESC"),
+    dbQuery("SELECT * FROM partners"),
+    dbQuery("SELECT * FROM itar_dispatches"),
+    dbQuery(
+      "SELECT * FROM live_fire_tests WHERE as9100_pass = TRUE AND certificate_number IS NOT NULL ORDER BY tested_at DESC"
+    ),
+    dbQuery("SELECT * FROM production_batches"),
+    dbQuery("SELECT * FROM users"),
+    dbQuery("SELECT * FROM audit_logs ORDER BY seq_no DESC"),
+    dbQuery(
+      "SELECT * FROM equipment_assets WHERE asset_type = 'HSM_CRYPTO' LIMIT 1"
+    ),
+    dbQuery("SELECT log_id FROM audit_tamper_backups LIMIT 1"),
+  ]);
 
-  const relevantContracts = db.contracts.filter((contract) => {
+  const contracts = contractsRes.rows.map(mapContractRow);
+  const partnerMap = new Map(
+    partnersRes.rows.map(mapPartnerRow).map((p) => [p.id, p])
+  );
+  const dispatches = dispatchesRes.rows.map(mapItarDispatchRow);
+  const passingTestsDesc = testsRes.rows.map(mapLiveFireRow);
+  const batches = batchesRes.rows.map(mapBatchRow);
+  const batchMap = new Map(batches.map((b) => [b.id, b]));
+  const userMap = new Map(
+    usersRes.rows.map(mapUserRow).map((u) => [u.id, u])
+  );
+
+  const relevantContracts = contracts.filter((contract) => {
     if (
       contract.stage === "AS9100_CERTIFIED" ||
       contract.stage === "ITAR_DISPATCHED"
@@ -2057,7 +2749,7 @@ export async function getItarComplianceModuleData(): Promise<ItarComplianceModul
       return true;
     }
     const partner = partnerMap.get(contract.partner_id);
-    const hasHold = db.itar_dispatches.some(
+    const hasHold = dispatches.some(
       (d) =>
         d.contract_id === contract.id &&
         d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
@@ -2069,20 +2761,14 @@ export async function getItarComplianceModuleData(): Promise<ItarComplianceModul
     (contract) => {
       const partner = partnerMap.get(contract.partner_id)!;
       const dispatch =
-        db.itar_dispatches.find((d) => d.contract_id === contract.id) ?? null;
-
-      const passingTests = db.live_fire_tests.filter(
-        (t) =>
-          t.contract_id === contract.id &&
-          t.as9100_pass &&
-          Boolean(t.certificate_number)
-      );
-      const latestPass = passingTests[passingTests.length - 1] ?? null;
+        dispatches.find((d) => d.contract_id === contract.id) ?? null;
+      const latestPass =
+        passingTestsDesc.find((t) => t.contract_id === contract.id) ?? null;
 
       const linkedBatchId =
         dispatch?.batch_id ??
         latestPass?.batch_id ??
-        db.production_batches.find(
+        batches.find(
           (b) => b.contract_id === contract.id && b.status === "COMPLETED"
         )?.id ??
         null;
@@ -2114,9 +2800,9 @@ export async function getItarComplianceModuleData(): Promise<ItarComplianceModul
         Boolean(latestPass?.certificate_number);
 
       return {
-        contract: cloneData(contract),
-        partner: cloneData(partner),
-        dispatch: dispatch ? cloneData(dispatch) : null,
+        contract,
+        partner,
+        dispatch,
         batch_code: linkedBatch?.batch_code ?? null,
         batch_id: linkedBatch?.id ?? null,
         as9100_certificate_number: latestPass?.certificate_number ?? null,
@@ -2128,14 +2814,11 @@ export async function getItarComplianceModuleData(): Promise<ItarComplianceModul
     }
   );
 
-  const hsm =
-    db.equipment_assets.find((e) => e.asset_type === "HSM_CRYPTO") ?? null;
-
   return {
     clearance_items,
-    audit_logs: cloneData([...db.audit_logs].reverse()),
-    hsm_asset: hsm ? cloneData(hsm) : null,
-    has_active_tamper_sim: Boolean(getTamperBackup()),
+    audit_logs: auditsRes.rows.map(mapAuditLogRow),
+    hsm_asset: hsmRes.rows[0] ? mapEquipmentRow(hsmRes.rows[0]) : null,
+    has_active_tamper_sim: backupRes.rows.length > 0,
   };
 }
 
@@ -2143,192 +2826,279 @@ export async function clearAndDispatchItar(
   actorBadgeId: string,
   input: ClearAndDispatchItarInput
 ): Promise<ServiceResult<ItarDispatchRecord>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["ITAR_OFFICER"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === input.contract_id);
-  if (!contract) {
-    return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
-  }
-
-  const gate = assertStageGateTransition(
-    contract,
-    "AS9100_CERTIFIED",
-    "ITAR_DISPATCHED"
-  );
-  if (!gate.ok) {
-    return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
-  }
-
-  const partner = db.partners.find((p) => p.id === contract.partner_id);
-  if (!partner) {
-    return { ok: false, code: "NOT_FOUND", error: "Partner not found." };
-  }
-
-  if (!partner.itar_verified) {
-    return {
-      ok: false,
-      code: "ITAR_HOLD",
-      error: `ITAR HOLD: ${partner.organization_name} is NOT DDTC/ITAR verified. Verify partner DDTC standing before sealing export dispatch.`,
-    };
-  }
-
-  const passingTest = [...db.live_fire_tests]
-    .reverse()
-    .find(
-      (t) =>
-        t.contract_id === contract.id &&
-        t.as9100_pass &&
-        Boolean(t.certificate_number)
-    );
-  if (!passingTest?.certificate_number) {
-    return {
-      ok: false,
-      code: "STAGE_GATE_VIOLATION",
-      error: `Dispatch blocked: no valid AS9100 certificate found on live_fire_tests for ${contract.contract_number}.`,
-    };
-  }
-
   const license = input.export_license_number.trim().toUpperCase();
   const manifest = input.transport_manifest_id.trim().toUpperCase();
   if (!license || !manifest) {
     return {
       ok: false,
       code: "VALIDATION_ERROR",
-      error: "Both Export License Number and Transport Manifest ID are required.",
+      error:
+        "Both Export License Number and Transport Manifest ID are required.",
     };
   }
 
-  const now = new Date().toISOString();
-  let dispatch = db.itar_dispatches.find((d) => d.contract_id === contract.id);
-  const dispatchCode =
-    dispatch?.dispatch_code ??
-    `ITAR-2026-${contract.contract_number.slice(-4)}`;
+  try {
+    return await withTransaction(async (client) => {
+      const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+        "ITAR_OFFICER",
+      ]);
+      if (!auth.ok) {
+        return { ok: false, code: "FORBIDDEN", error: auth.error };
+      }
 
-  const hsmSignature = sha256Hex(
-    [
-      "HSM-SEC-01",
-      dispatchCode,
-      contract.contract_number,
-      partner.cage_code,
-      license,
-      manifest,
-      passingTest.certificate_number,
-      now,
-    ].join("|")
-  );
+      const cRes = await client.query(
+        "SELECT * FROM contracts WHERE id = $1 FOR UPDATE",
+        [input.contract_id]
+      );
+      if (cRes.rows.length === 0) {
+        return { ok: false, code: "NOT_FOUND", error: "Contract not found." };
+      }
+      const contract = mapContractRow(cRes.rows[0]);
 
-  if (dispatch) {
-    dispatch.batch_id = dispatch.batch_id ?? passingTest.batch_id;
-    dispatch.officer_id = auth.actor.id;
-    dispatch.export_license_number = license;
-    dispatch.transport_manifest_id = manifest;
-    dispatch.hsm_signature_hash = hsmSignature;
-    dispatch.clearance_status = "DISPATCHED";
-    dispatch.cleared_at = now;
-    dispatch.dispatched_at = now;
-  } else {
-    dispatch = {
-      id: `dsp-${String(db.itar_dispatches.length + 1).padStart(3, "0")}`,
-      dispatch_code: dispatchCode,
-      contract_id: contract.id,
-      batch_id: passingTest.batch_id,
-      partner_id: partner.id,
-      officer_id: auth.actor.id,
-      export_license_number: license,
-      hsm_signature_hash: hsmSignature,
-      clearance_status: "DISPATCHED",
-      transport_manifest_id: manifest,
-      cleared_at: now,
-      dispatched_at: now,
-    };
-    db.itar_dispatches.push(dispatch);
+      const gate = assertStageGateTransition(
+        contract,
+        "AS9100_CERTIFIED",
+        "ITAR_DISPATCHED"
+      );
+      if (!gate.ok) {
+        return { ok: false, code: "STAGE_GATE_VIOLATION", error: gate.error };
+      }
+
+      const pRes = await client.query(
+        "SELECT * FROM partners WHERE id = $1 FOR UPDATE",
+        [contract.partner_id]
+      );
+      if (pRes.rows.length === 0) {
+        return { ok: false, code: "NOT_FOUND", error: "Partner not found." };
+      }
+      const partner = mapPartnerRow(pRes.rows[0]);
+      if (!partner.itar_verified) {
+        return {
+          ok: false,
+          code: "ITAR_HOLD",
+          error: `ITAR HOLD: ${partner.organization_name} is NOT DDTC/ITAR verified. Verify partner DDTC standing before sealing export dispatch.`,
+        };
+      }
+
+      const passRes = await client.query(
+        `SELECT * FROM live_fire_tests
+         WHERE contract_id = $1 AND as9100_pass = TRUE AND certificate_number IS NOT NULL
+         ORDER BY tested_at DESC
+         LIMIT 1`,
+        [contract.id]
+      );
+      if (passRes.rows.length === 0) {
+        return {
+          ok: false,
+          code: "STAGE_GATE_VIOLATION",
+          error: `Dispatch blocked: no valid AS9100 certificate found on live_fire_tests for ${contract.contract_number}.`,
+        };
+      }
+      const passingTest = mapLiveFireRow(passRes.rows[0]);
+
+      const now = new Date().toISOString();
+      const existingRes = await client.query(
+        "SELECT * FROM itar_dispatches WHERE contract_id = $1 FOR UPDATE",
+        [contract.id]
+      );
+      const existing = existingRes.rows[0]
+        ? mapItarDispatchRow(existingRes.rows[0])
+        : null;
+
+      const dispatchCode =
+        existing?.dispatch_code ??
+        `ITAR-2026-${contract.contract_number.slice(-4)}`;
+
+      const hsmSignature = sha256Hex(
+        [
+          "HSM-SEC-01",
+          dispatchCode,
+          contract.contract_number,
+          partner.cage_code,
+          license,
+          manifest,
+          passingTest.certificate_number!,
+          now,
+        ].join("|")
+      );
+
+      let dispatch: ItarDispatchRecord;
+      if (existing) {
+        const upRes = await client.query(
+          `UPDATE itar_dispatches
+           SET batch_id = COALESCE(batch_id, $2),
+               officer_id = $3,
+               export_license_number = $4,
+               transport_manifest_id = $5,
+               hsm_signature_hash = $6,
+               clearance_status = 'DISPATCHED',
+               cleared_at = $7::timestamptz,
+               dispatched_at = $7::timestamptz
+           WHERE id = $1
+           RETURNING *`,
+          [
+            existing.id,
+            passingTest.batch_id,
+            auth.actor.id,
+            license,
+            manifest,
+            hsmSignature,
+            now,
+          ]
+        );
+        dispatch = mapItarDispatchRow(upRes.rows[0]);
+      } else {
+        const insRes = await client.query(
+          `INSERT INTO itar_dispatches (
+             dispatch_code, contract_id, batch_id, partner_id, officer_id,
+             export_license_number, hsm_signature_hash, clearance_status,
+             transport_manifest_id, cleared_at, dispatched_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,'DISPATCHED',$8,$9::timestamptz,$9::timestamptz)
+           RETURNING *`,
+          [
+            dispatchCode,
+            contract.id,
+            passingTest.batch_id,
+            partner.id,
+            auth.actor.id,
+            license,
+            hsmSignature,
+            manifest,
+            now,
+          ]
+        );
+        dispatch = mapItarDispatchRow(insRes.rows[0]);
+      }
+
+      await client.query(
+        "UPDATE contracts SET stage = 'ITAR_DISPATCHED', updated_at = $2::timestamptz WHERE id = $1",
+        [contract.id, now]
+      );
+
+      await client.query(
+        `UPDATE equipment_assets
+         SET utilization_pct = LEAST(48, utilization_pct + 7)
+         WHERE asset_type = 'HSM_CRYPTO'`
+      );
+
+      const audit = await appendAuditLogTx(client, {
+        actor: auth.actor,
+        action: "ITAR_DISPATCH_SEALED",
+        entity_table: "itar_dispatches",
+        entity_id: dispatch.id,
+        severity: "INFO",
+        details: `HSM-SEC-01 sealed ${dispatch.dispatch_code} (${license} / ${manifest}) for ${contract.contract_number} (${partner.organization_name}); contract permanently locked at ITAR_DISPATCHED.`,
+        ip_source: "VAULT-10.42.9.2",
+      });
+
+      return { ok: true, data: dispatch, audit_id: audit.id };
+    });
+  } catch (err) {
+    if (isPgUniqueViolation(err)) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Export license "${license}" is already assigned to another sealed dispatch.`,
+      };
+    }
+    throw err;
   }
-
-  contract.stage = "ITAR_DISPATCHED";
-  contract.updated_at = now;
-
-  const hsm = db.equipment_assets.find((e) => e.asset_type === "HSM_CRYPTO");
-  if (hsm) {
-    hsm.utilization_pct = Math.min(48, hsm.utilization_pct + 7);
-  }
-
-  const audit = appendAuditRecordInternal({
-    actor: auth.actor,
-    action: "ITAR_DISPATCH_SEALED",
-    entity_table: "itar_dispatches",
-    entity_id: dispatch.id,
-    severity: "INFO",
-    details: `HSM-SEC-01 sealed ${dispatch.dispatch_code} (${license} / ${manifest}) for ${contract.contract_number} (${partner.organization_name}); contract permanently locked at ITAR_DISPATCHED.`,
-    ip_source: "VAULT-10.42.9.2",
-  });
-
-  return { ok: true, data: cloneData(dispatch), audit_id: audit.id };
 }
 
 export async function simulateAuditTamper(
   actorBadgeId: string
 ): Promise<ServiceResult<{ tampered_log_id: string }>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["ITAR_OFFICER"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
+  return withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "ITAR_OFFICER",
+    ]);
+    if (!auth.ok) {
+      return { ok: false, code: "FORBIDDEN", error: auth.error };
+    }
 
-  const db = getMockDb();
-  if (db.audit_logs.length === 0) {
-    return { ok: false, code: "NOT_FOUND", error: "No audit records to tamper." };
-  }
+    const existingBackup = await client.query<{ log_id: string }>(
+      "SELECT log_id FROM audit_tamper_backups LIMIT 1 FOR UPDATE"
+    );
+    if (existingBackup.rows.length > 0) {
+      return {
+        ok: false,
+        code: "VALIDATION_ERROR",
+        error: `Tamper simulation is already active on ${existingBackup.rows[0].log_id}. Click "Verify chain integrity" or "Restore clean chain".`,
+      };
+    }
 
-  const existingBackup = getTamperBackup();
-  if (existingBackup) {
+    const logsRes = await client.query(
+      "SELECT * FROM audit_logs ORDER BY seq_no DESC LIMIT 2"
+    );
+    if (logsRes.rows.length === 0) {
+      return {
+        ok: false,
+        code: "NOT_FOUND",
+        error: "No audit records to tamper.",
+      };
+    }
+
+    // Pick the second-most-recent visible entry (or latest if only 1 exists)
+    const targetRow = logsRes.rows[Math.min(1, logsRes.rows.length - 1)];
+    const target = mapAuditLogRow(targetRow);
+
+    await client.query("SET LOCAL ieds.allow_audit_maintenance = 'on'");
+    await client.query(
+      "INSERT INTO audit_tamper_backups (singleton_key, log_id, original_details) VALUES (TRUE, $1, $2)",
+      [target.id, target.details]
+    );
+    await client.query(
+      "UPDATE audit_logs SET details = $2 WHERE id = $1",
+      [
+        target.id,
+        `[SIMULATED TAMPER — ALTERED OUT-OF-BAND] ${target.details}`,
+      ]
+    );
+
     return {
-      ok: false,
-      code: "VALIDATION_ERROR",
-      error: `Tamper simulation is already active on ${existingBackup.log_id}. Click "Verify Chain Integrity" or "Restore Clean Chain".`,
+      ok: true,
+      data: { tampered_log_id: target.id },
+      audit_id: target.id,
     };
-  }
-
-  // Pick a recent visible log entry and alter its details WITHOUT updating SHA-256 hashes
-  const targetIndex = Math.max(0, db.audit_logs.length - 2);
-  const target = db.audit_logs[targetIndex];
-  setTamperBackup({
-    log_id: target.id,
-    original_details: target.details,
   });
-
-  target.details = `[SIMULATED TAMPER — ALTERED OUT-OF-BAND] ${target.details}`;
-  persistMockDb();
-
-  return {
-    ok: true,
-    data: { tampered_log_id: target.id },
-    audit_id: target.id,
-  };
 }
 
 export async function restoreCleanAuditChain(
   actorBadgeId: string
 ): Promise<ServiceResult<AuditChainVerificationResult>> {
-  const auth = resolveAuthorizedActor(actorBadgeId, ["ITAR_OFFICER"]);
-  if (!auth.ok) {
-    return { ok: false, code: "FORBIDDEN", error: auth.error };
-  }
-
-  const db = getMockDb();
-  const backup = getTamperBackup();
-  if (backup) {
-    const target = db.audit_logs.find((l) => l.id === backup.log_id);
-    if (target) {
-      target.details = backup.original_details;
+  const authResult = await withTransaction(async (client) => {
+    const auth = await resolveAuthorizedActorTx(client, actorBadgeId, [
+      "ITAR_OFFICER",
+    ]);
+    if (!auth.ok) {
+      return { ok: false as const, error: auth.error };
     }
-    setTamperBackup(null);
-    persistMockDb();
+
+    const backupRes = await client.query<{
+      log_id: string;
+      original_details: string;
+    }>(
+      "SELECT log_id, original_details FROM audit_tamper_backups LIMIT 1 FOR UPDATE"
+    );
+
+    if (backupRes.rows.length > 0) {
+      const backup = backupRes.rows[0];
+      await client.query("SET LOCAL ieds.allow_audit_maintenance = 'on'");
+      await client.query(
+        "UPDATE audit_logs SET details = $2 WHERE id = $1",
+        [backup.log_id, backup.original_details]
+      );
+      await client.query("DELETE FROM audit_tamper_backups");
+    }
+
+    return { ok: true as const };
+  });
+
+  if (!authResult.ok) {
+    return { ok: false, code: "FORBIDDEN", error: authResult.error };
   }
 
-  const verified = computeAuditChainVerificationInternal();
+  const verified = await computeAuditChainVerificationInternal();
   return { ok: true, data: verified, audit_id: "hsm-restore" };
 }
 
@@ -2339,20 +3109,35 @@ export async function restoreCleanAuditChain(
 export async function getContractPdfPayload(
   contractId: string
 ): Promise<ContractPdfPayload | null> {
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === contractId);
-  if (!contract) return null;
-  const partner = db.partners.find((p) => p.id === contract.partner_id);
-  if (!partner) return null;
-  const director = db.users.find((u) => u.id === contract.assigned_director_id);
-  const blueprints = db.blueprints.filter((b) => b.contract_id === contract.id);
+  const cRes = await dbQuery("SELECT * FROM contracts WHERE id = $1 LIMIT 1", [
+    contractId,
+  ]);
+  if (cRes.rows.length === 0) return null;
+  const contract = mapContractRow(cRes.rows[0]);
+
+  const [pRes, uRes, bpRes] = await Promise.all([
+    dbQuery("SELECT * FROM partners WHERE id = $1 LIMIT 1", [
+      contract.partner_id,
+    ]),
+    dbQuery("SELECT * FROM users WHERE id = $1 LIMIT 1", [
+      contract.assigned_director_id,
+    ]),
+    dbQuery(
+      "SELECT * FROM blueprints WHERE contract_id = $1 ORDER BY created_at ASC",
+      [contract.id]
+    ),
+  ]);
+
+  if (pRes.rows.length === 0) return null;
+  const partner = mapPartnerRow(pRes.rows[0]);
+  const director = uRes.rows[0] ? mapUserRow(uRes.rows[0]) : null;
 
   return {
-    contract: cloneData(contract),
-    partner: cloneData(partner),
+    contract,
+    partner,
     director_name: director?.full_name ?? "Defense Contracting Director",
     director_badge_id: director?.badge_id ?? "CAC-DIR-001",
-    blueprints: cloneData(blueprints),
+    blueprints: bpRes.rows.map(mapBlueprintRow),
     generated_at: new Date().toISOString(),
   };
 }
@@ -2360,21 +3145,42 @@ export async function getContractPdfPayload(
 export async function getAs9100PdfPayload(
   testId: string
 ): Promise<As9100PdfPayload | null> {
-  const db = getMockDb();
-  const test = db.live_fire_tests.find((t) => t.id === testId);
-  if (!test) return null;
-  const contract = db.contracts.find((c) => c.id === test.contract_id);
-  if (!contract) return null;
-  const partner = db.partners.find((p) => p.id === contract.partner_id);
-  if (!partner) return null;
-  const batch = db.production_batches.find((b) => b.id === test.batch_id);
-  const rig = db.equipment_assets.find((e) => e.id === test.rig_asset_id);
-  const inspector = db.users.find((u) => u.id === test.inspector_id);
+  const tRes = await dbQuery(
+    "SELECT * FROM live_fire_tests WHERE id = $1 LIMIT 1",
+    [testId]
+  );
+  if (tRes.rows.length === 0) return null;
+  const test = mapLiveFireRow(tRes.rows[0]);
+
+  const [cRes, bRes, rigRes, uRes] = await Promise.all([
+    dbQuery("SELECT * FROM contracts WHERE id = $1 LIMIT 1", [
+      test.contract_id,
+    ]),
+    dbQuery("SELECT * FROM production_batches WHERE id = $1 LIMIT 1", [
+      test.batch_id,
+    ]),
+    dbQuery("SELECT * FROM equipment_assets WHERE id = $1 LIMIT 1", [
+      test.rig_asset_id,
+    ]),
+    dbQuery("SELECT * FROM users WHERE id = $1 LIMIT 1", [test.inspector_id]),
+  ]);
+
+  if (cRes.rows.length === 0) return null;
+  const contract = mapContractRow(cRes.rows[0]);
+
+  const pRes = await dbQuery("SELECT * FROM partners WHERE id = $1 LIMIT 1", [
+    contract.partner_id,
+  ]);
+  if (pRes.rows.length === 0) return null;
+  const partner = mapPartnerRow(pRes.rows[0]);
+  const batch = bRes.rows[0] ? mapBatchRow(bRes.rows[0]) : null;
+  const rig = rigRes.rows[0] ? mapEquipmentRow(rigRes.rows[0]) : null;
+  const inspector = uRes.rows[0] ? mapUserRow(uRes.rows[0]) : null;
 
   return {
-    test: cloneData(test),
-    contract: cloneData(contract),
-    partner: cloneData(partner),
+    test,
+    contract,
+    partner,
     batch_code: batch?.batch_code ?? test.batch_id,
     rig_code: rig?.asset_code ?? "RIG-BAL-01",
     rig_firmware: rig?.firmware_version ?? "ballistic-telemetry.bin v2.8.4",
@@ -2387,60 +3193,90 @@ export async function getAs9100PdfPayload(
 export async function getItarManifestPdfPayload(
   contractId: string
 ): Promise<ItarManifestPdfPayload | null> {
-  const db = getMockDb();
-  const contract = db.contracts.find((c) => c.id === contractId);
-  if (!contract) return null;
-  const dispatch = db.itar_dispatches.find((d) => d.contract_id === contract.id);
-  if (!dispatch) return null;
-  const partner = db.partners.find((p) => p.id === contract.partner_id);
-  if (!partner) return null;
-  const batch = dispatch.batch_id
-    ? db.production_batches.find((b) => b.id === dispatch.batch_id)
-    : null;
-  const passingTest = [...db.live_fire_tests]
-    .reverse()
-    .find((t) => t.contract_id === contract.id && t.as9100_pass);
-  const officer = db.users.find((u) => u.id === dispatch.officer_id);
-  const hsm = db.equipment_assets.find((e) => e.asset_type === "HSM_CRYPTO");
+  const [cRes, dRes] = await Promise.all([
+    dbQuery("SELECT * FROM contracts WHERE id = $1 LIMIT 1", [contractId]),
+    dbQuery("SELECT * FROM itar_dispatches WHERE contract_id = $1 LIMIT 1", [
+      contractId,
+    ]),
+  ]);
+  if (cRes.rows.length === 0 || dRes.rows.length === 0) return null;
+
+  const contract = mapContractRow(cRes.rows[0]);
+  const dispatch = mapItarDispatchRow(dRes.rows[0]);
+
+  const [pRes, bRes, passRes, uRes, hsmRes] = await Promise.all([
+    dbQuery("SELECT * FROM partners WHERE id = $1 LIMIT 1", [
+      contract.partner_id,
+    ]),
+    dispatch.batch_id
+      ? dbQuery("SELECT * FROM production_batches WHERE id = $1 LIMIT 1", [
+          dispatch.batch_id,
+        ])
+      : Promise.resolve({ rows: [] }),
+    dbQuery(
+      `SELECT certificate_number FROM live_fire_tests
+       WHERE contract_id = $1 AND as9100_pass = TRUE
+       ORDER BY tested_at DESC
+       LIMIT 1`,
+      [contract.id]
+    ),
+    dbQuery("SELECT * FROM users WHERE id = $1 LIMIT 1", [
+      dispatch.officer_id,
+    ]),
+    dbQuery(
+      "SELECT asset_code FROM equipment_assets WHERE asset_type = 'HSM_CRYPTO' LIMIT 1"
+    ),
+  ]);
+
+  if (pRes.rows.length === 0) return null;
+  const partner = mapPartnerRow(pRes.rows[0]);
+  const batch = bRes.rows[0] ? mapBatchRow(bRes.rows[0]) : null;
+  const officer = uRes.rows[0] ? mapUserRow(uRes.rows[0]) : null;
 
   return {
-    dispatch: cloneData(dispatch),
-    contract: cloneData(contract),
-    partner: cloneData(partner),
+    dispatch,
+    contract,
+    partner,
     batch_code: batch?.batch_code ?? null,
-    as9100_certificate_number: passingTest?.certificate_number ?? null,
+    as9100_certificate_number: passRes.rows[0]?.certificate_number
+      ? String(passRes.rows[0].certificate_number)
+      : null,
     officer_name: officer?.full_name ?? "Sarah Chen",
     officer_badge_id: officer?.badge_id ?? "CAC-ITR-005",
-    hsm_asset_code: hsm?.asset_code ?? "HSM-SEC-01",
+    hsm_asset_code: hsmRes.rows[0]?.asset_code
+      ? String(hsmRes.rows[0].asset_code)
+      : "HSM-SEC-01",
     generated_at: new Date().toISOString(),
   };
 }
 
 // ----------------------------------------------------------------------------
-// Module Stub Summary (Used by remaining Phase 3+ stubs: /qa-testing, /itar-compliance)
+// Module Stub Summary
 // ----------------------------------------------------------------------------
 
 export async function getModuleStubSummary(
   route: Exclude<PortalRoutePath, "/dashboard">
 ): Promise<ModuleStubSummary> {
-  const db = getMockDb();
-  const partnerMap = new Map(db.partners.map((p) => [p.id, p]));
-
   switch (route) {
     case "/contracts": {
-      const unverified = db.partners.filter((p) => !p.itar_verified);
+      const [contracts, partners] = await Promise.all([
+        listContracts(),
+        listPartners(),
+      ]);
+      const partnerMap = new Map(partners.map((p) => [p.id, p]));
+      const unverified = partners.filter((p) => !p.itar_verified);
       return {
         route,
-        total_primary_records: db.contracts.length,
+        total_primary_records: contracts.length,
         primary_metric_label: "Defense Contracts",
-        secondary_metric_value: `${db.partners.length} Partners`,
+        secondary_metric_value: `${partners.length} Partners`,
         secondary_metric_label: `${unverified.length} ITAR Unverified`,
         alert_count: unverified.length,
         alert_summary:
           unverified.length > 0
             ? `${unverified.map((p) => p.organization_name).join(", ")} flagged as ITAR unverified.`
             : null,
-        recent_items: db.contracts.map((c) => ({
+        recent_items: contracts.map((c) => ({
           id: c.id,
           code: c.contract_number,
           label: `${c.title} — ${partnerMap.get(c.partner_id)?.organization_name ?? ""}`,
@@ -2456,18 +3292,20 @@ export async function getModuleStubSummary(
     }
 
     case "/engineering": {
-      const passedSims = db.ballistic_simulations.filter(
-        (s) => s.passed_threshold
-      ).length;
+      const [blueprints, sims] = await Promise.all([
+        listBlueprints(),
+        listBallisticSimulations(),
+      ]);
+      const passedSims = sims.filter((s) => s.passed_threshold).length;
       return {
         route,
-        total_primary_records: db.blueprints.length,
+        total_primary_records: blueprints.length,
         primary_metric_label: "Classified Blueprints",
-        secondary_metric_value: `${passedSims}/${db.ballistic_simulations.length} Passed`,
+        secondary_metric_value: `${passedSims}/${sims.length} Passed`,
         secondary_metric_label: "Ballistic Simulations",
         alert_count: 0,
         alert_summary: null,
-        recent_items: db.blueprints.map((b) => ({
+        recent_items: blueprints.map((b) => ({
           id: b.id,
           code: b.blueprint_code,
           label: `${b.title} (${b.revision}, ${b.cad_format})`,
@@ -2478,24 +3316,28 @@ export async function getModuleStubSummary(
     }
 
     case "/manufacturing": {
-      const lowStock = db.inventory_items.filter(
+      const [batches, inventory] = await Promise.all([
+        listProductionBatches(),
+        listInventoryItems(),
+      ]);
+      const lowStock = inventory.filter(
         (i) => i.quantity_on_hand <= i.reorder_level
       );
-      const activeBatches = db.production_batches.filter(
+      const activeBatches = batches.filter(
         (b) => b.status === "IN_PROGRESS" || b.status === "QUEUED"
       ).length;
       return {
         route,
-        total_primary_records: db.production_batches.length,
+        total_primary_records: batches.length,
         primary_metric_label: "Production Batches",
-        secondary_metric_value: `${activeBatches} Active / ${db.inventory_items.length} SKUs`,
+        secondary_metric_value: `${activeBatches} Active / ${inventory.length} SKUs`,
         secondary_metric_label: "CNC & ERP Ledger",
         alert_count: lowStock.length,
         alert_summary:
           lowStock.length > 0
             ? `${lowStock[0].item_name} at ${lowStock[0].quantity_on_hand} ${lowStock[0].unit_of_measure} (reorder level: ${lowStock[0].reorder_level} ${lowStock[0].unit_of_measure}).`
             : null,
-        recent_items: db.production_batches.map((b) => ({
+        recent_items: batches.map((b) => ({
           id: b.id,
           code: b.batch_code,
           label: `${b.completed_quantity}/${b.target_quantity} units (${b.scada_spindle_rpm ? `${b.scada_spindle_rpm} RPM` : b.status})`,
@@ -2506,20 +3348,21 @@ export async function getModuleStubSummary(
     }
 
     case "/qa-testing": {
-      const passed = db.live_fire_tests.filter((t) => t.as9100_pass).length;
-      const failed = db.live_fire_tests.length - passed;
+      const tests = await listLiveFireTests();
+      const passed = tests.filter((t) => t.as9100_pass).length;
+      const failed = tests.length - passed;
       return {
         route,
-        total_primary_records: db.live_fire_tests.length,
+        total_primary_records: tests.length,
         primary_metric_label: "Live-Fire Test Runs",
-        secondary_metric_value: `${Math.round((passed / Math.max(db.live_fire_tests.length, 1)) * 1000) / 10}% Pass`,
+        secondary_metric_value: `${Math.round((passed / Math.max(tests.length, 1)) * 1000) / 10}% Pass`,
         secondary_metric_label: "AS9100 Compliance",
         alert_count: failed,
         alert_summary:
           failed > 0
             ? `${failed} historic test variance recorded on RIG-BAL-01 (resolved via retest).`
             : null,
-        recent_items: db.live_fire_tests.slice(-4).reverse().map((t) => ({
+        recent_items: tests.slice(-4).reverse().map((t) => ({
           id: t.id,
           code: t.test_code,
           label: `${t.mean_velocity_mps} m/s | ${t.peak_pressure_mpa} MPa | ${t.dispersion_moa} MOA`,
@@ -2530,27 +3373,34 @@ export async function getModuleStubSummary(
     }
 
     case "/itar-compliance": {
-      const holds = db.itar_dispatches.filter(
+      const [dispatches, partners, audits] = await Promise.all([
+        listItarDispatches(),
+        listPartners(),
+        listAuditLogs(),
+      ]);
+      const partnerMap = new Map(partners.map((p) => [p.id, p]));
+      const holds = dispatches.filter(
         (d) => d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
       );
       return {
         route,
-        total_primary_records: db.itar_dispatches.length,
+        total_primary_records: dispatches.length,
         primary_metric_label: "ITAR Dispatches",
-        secondary_metric_value: `${db.audit_logs.length} Hash-Chained Logs`,
+        secondary_metric_value: `${audits.length} Hash-Chained Logs`,
         secondary_metric_label: "SHA-256 Audit Trail",
         alert_count: holds.length,
         alert_summary:
           holds.length > 0
             ? `${holds.length} dispatch on mandatory ITAR HOLD (unverified DDTC partner).`
             : null,
-        recent_items: db.itar_dispatches.map((d) => ({
+        recent_items: dispatches.map((d) => ({
           id: d.id,
           code: d.dispatch_code,
           label: `${partnerMap.get(d.partner_id)?.organization_name ?? "Partner"} — ${d.export_license_number ?? "No License Issued"}`,
           status: d.clearance_status.replaceAll("_", " "),
           tone:
-            d.clearance_status === "DISPATCHED" || d.clearance_status === "CLEARED"
+            d.clearance_status === "DISPATCHED" ||
+            d.clearance_status === "CLEARED"
               ? "emerald"
               : d.clearance_status === "HOLD_UNVERIFIED_PARTNER"
                 ? "crimson"

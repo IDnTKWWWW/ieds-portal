@@ -6,19 +6,26 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "db:push": "node scripts/supabase-db.mjs push",
+    "db:seed": "node scripts/supabase-db.mjs seed",
+    "db:verify": "node scripts/supabase-db.mjs verify",
+    "db:setup": "node scripts/supabase-db.mjs setup"
   },
   "dependencies": {
     "jspdf": "^4.2.1",
     "lucide-react": "^1.88.0",
     "next": "16.5.0",
+    "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "recharts": "^3.11.3"
+    "recharts": "^3.11.3",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^10",
