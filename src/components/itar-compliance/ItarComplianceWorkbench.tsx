@@ -490,7 +490,7 @@ function ItarComplianceWorkbenchInner() {
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
             Enforce DDTC partner verification holds, apply HSM-SEC-01 FIPS
-            140-2 export seals, issue BO5 manifests, and audit tamper-evident
+            140-3 export seals, issue BO5 manifests, and audit tamper-evident
             SHA-256 logs.
           </p>
         </div>

@@ -55,7 +55,7 @@ const GLOSSARY: ReadonlyArray<{ term: string; definition: string }> = [
   {
     term: "HSM-SEC-01",
     definition:
-      "FIPS 140-2 Level 3 hardware security module sealing dispatches and sequential SHA-256 audit chain entries.",
+      "FIPS 140-3 Level 3 hardware security module sealing dispatches and sequential SHA-256 audit chain entries.",
   },
   {
     term: "BO1 / BO4 / BO5",

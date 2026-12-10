@@ -217,7 +217,7 @@ function drawVerificationFooter(
   doc.setFontSize(7.5);
   doc.setTextColor(...NAVY);
   doc.text(
-    "HSM FIPS 140-2 CRYPTOGRAPHIC VERIFICATION FOOTER // HSM-SEC-01",
+    "HSM FIPS 140-3 CRYPTOGRAPHIC VERIFICATION FOOTER // HSM-SEC-01",
     17,
     footerTop + 5
   );

@@ -333,7 +333,7 @@ export function DispatchClearanceModal({
             <span className="font-medium text-[var(--text-primary)]">
               HSM-SEC-01 seal notice:
             </span>{" "}
-            Sealing dispatch signs a FIPS 140-2 SHA-256 hash and permanently
+            Sealing dispatch signs a FIPS 140-3 SHA-256 hash and permanently
             locks{" "}
             <span
               translate="no"

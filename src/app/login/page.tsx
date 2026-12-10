@@ -264,7 +264,7 @@ export default function LoginPage() {
                     translate="no"
                     className="font-mono-tabular font-medium text-[var(--chrome-text-primary)]"
                   >
-                    HSM-SEC-01 · FIPS 140-2 L3
+                    HSM-SEC-01 · FIPS 140-3 L3
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-4 py-2.5">

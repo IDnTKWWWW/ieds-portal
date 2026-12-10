@@ -388,7 +388,7 @@ function buildInfrastructureNodes(
       : 20;
 
   let isSupabase = false;
-  let poolModeLabel = "PostgreSQL Hardened / TDE AES-256";
+  let poolModeLabel = "PostgreSQL 17 / Storage AES-256 + TLS 1.3";
   try {
     const diag = getPoolDiagnostics();
     isSupabase = diag.pool_mode.startsWith("supabase");
